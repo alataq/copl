@@ -1,0 +1,658 @@
+cinclude "sys/types.h";
+cinclude "sys/socket.h";
+cinclude "sys/time.h";
+cinclude "netdb.h";
+cinclude "netinet/in.h";
+cinclude "arpa/inet.h";
+cinclude "unistd.h";
+cinclude "fcntl.h";
+cinclude "poll.h";
+cinclude "errno.h";
+cinclude "string.h";
+cinclude "stdio.h";
+
+cinline {
+    static _Thread_local int copl_net_error_value = 0;
+    static _Thread_local int copl_net_error_gai = 0;
+
+    static void copl_net_set_errno(void) {
+        copl_net_error_value = errno;
+        copl_net_error_gai = 0;
+    }
+
+    static void copl_net_set_gai(int value) {
+        copl_net_error_value = value;
+        copl_net_error_gai = 1;
+    }
+
+    static int64_t copl_net_last_error(void) {
+        return (int64_t)copl_net_error_value;
+    }
+
+    static int copl_net_error_is_timeout(void) {
+        int value = copl_net_error_value;
+#ifdef ETIMEDOUT
+        if(value == ETIMEDOUT) {
+            return 1;
+        }
+#endif
+#ifdef EAGAIN
+        if(value == EAGAIN) {
+            return 1;
+        }
+#endif
+#ifdef EWOULDBLOCK
+        if(value == EWOULDBLOCK) {
+            return 1;
+        }
+#endif
+        return 0;
+    }
+
+    static copl_array copl_net_last_error_message(void) {
+        const char* message = copl_net_error_gai
+            ? gai_strerror(copl_net_error_value)
+            : strerror(copl_net_error_value);
+        if(message == NULL) {
+            message = "unknown network error";
+        }
+        return copl_string_from_cstr(message);
+    }
+
+    static int copl_net_restore_flags(int fd, int flags) {
+        if(flags < 0) {
+            return -1;
+        }
+        return fcntl(fd, F_SETFL, flags);
+    }
+
+    static int64_t copl_net_tcp_connect(const char* host, int64_t port, int64_t timeout_ms) {
+        if(host == NULL || port < 0 || port > 65535) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_protocol = IPPROTO_TCP;
+
+        char service[32];
+        snprintf(service, sizeof(service), "%lld", (long long)port);
+
+        struct addrinfo* results = NULL;
+        int rc = getaddrinfo(host, service, &hints, &results);
+        if(rc != 0) {
+            copl_net_set_gai(rc);
+            return -1;
+        }
+
+        int64_t connected = -1;
+        for(struct addrinfo* cursor = results; cursor != NULL; cursor = cursor->ai_next) {
+            int fd = socket(cursor->ai_family, cursor->ai_socktype, cursor->ai_protocol);
+            if(fd < 0) {
+                copl_net_set_errno();
+                continue;
+            }
+
+            bool success = false;
+            if(timeout_ms >= 0) {
+                int flags = fcntl(fd, F_GETFL, 0);
+                if(flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+                    copl_net_set_errno();
+                    close(fd);
+                    continue;
+                }
+
+                int result = connect(fd, cursor->ai_addr, cursor->ai_addrlen);
+                if(result == 0) {
+                    success = true;
+                } else if(errno == EINPROGRESS) {
+                    struct pollfd descriptor;
+                    descriptor.fd = fd;
+                    descriptor.events = POLLOUT;
+                    descriptor.revents = 0;
+
+                    int wait;
+                    do {
+                        wait = poll(&descriptor, 1, (int)timeout_ms);
+                    } while(wait < 0 && errno == EINTR);
+
+                    if(wait == 0) {
+                        copl_net_error_value = ETIMEDOUT;
+                        copl_net_error_gai = 0;
+                    } else if(wait < 0) {
+                        copl_net_set_errno();
+                    } else {
+                        int error = 0;
+                        socklen_t length = sizeof(error);
+                        if(getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) < 0) {
+                            copl_net_set_errno();
+                        } else if(error != 0) {
+                            copl_net_error_value = error;
+                            copl_net_error_gai = 0;
+                        } else {
+                            success = true;
+                        }
+                    }
+                } else {
+                    copl_net_set_errno();
+                }
+
+                if(success) {
+                    copl_net_restore_flags(fd, flags);
+                }
+            } else {
+                int result;
+                do {
+                    result = connect(fd, cursor->ai_addr, cursor->ai_addrlen);
+                } while(result < 0 && errno == EINTR);
+
+                if(result == 0) {
+                    success = true;
+                } else {
+                    copl_net_set_errno();
+                }
+            }
+
+            if(success) {
+                connected = fd;
+                break;
+            }
+            close(fd);
+        }
+
+        freeaddrinfo(results);
+        return connected;
+    }
+
+    static int64_t copl_net_tcp_listen(const char* host, int64_t port, int64_t backlog) {
+        if(port < 0 || port > 65535) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_protocol = IPPROTO_TCP;
+        hints.ai_flags = AI_PASSIVE;
+
+        char service[32];
+        snprintf(service, sizeof(service), "%lld", (long long)port);
+        const char* node = host != NULL && host[0] != '\0' ? host : NULL;
+
+        struct addrinfo* results = NULL;
+        int rc = getaddrinfo(node, service, &hints, &results);
+        if(rc != 0) {
+            copl_net_set_gai(rc);
+            return -1;
+        }
+
+        int64_t listening = -1;
+        for(struct addrinfo* cursor = results; cursor != NULL; cursor = cursor->ai_next) {
+            int fd = socket(cursor->ai_family, cursor->ai_socktype, cursor->ai_protocol);
+            if(fd < 0) {
+                copl_net_set_errno();
+                continue;
+            }
+
+            int enabled = 1;
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
+
+            if(bind(fd, cursor->ai_addr, cursor->ai_addrlen) < 0) {
+                copl_net_set_errno();
+                close(fd);
+                continue;
+            }
+
+            if(listen(fd, backlog > 0 ? (int)backlog : SOMAXCONN) < 0) {
+                copl_net_set_errno();
+                close(fd);
+                continue;
+            }
+
+            listening = fd;
+            break;
+        }
+
+        freeaddrinfo(results);
+        return listening;
+    }
+
+    static int64_t copl_net_udp_bind(const char* host, int64_t port) {
+        if(port < 0 || port > 65535) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_DGRAM;
+        hints.ai_protocol = IPPROTO_UDP;
+        hints.ai_flags = AI_PASSIVE;
+
+        char service[32];
+        snprintf(service, sizeof(service), "%lld", (long long)port);
+        const char* node = host != NULL && host[0] != '\0' ? host : NULL;
+
+        struct addrinfo* results = NULL;
+        int rc = getaddrinfo(node, service, &hints, &results);
+        if(rc != 0) {
+            copl_net_set_gai(rc);
+            return -1;
+        }
+
+        int64_t bound = -1;
+        for(struct addrinfo* cursor = results; cursor != NULL; cursor = cursor->ai_next) {
+            int fd = socket(cursor->ai_family, cursor->ai_socktype, cursor->ai_protocol);
+            if(fd < 0) {
+                copl_net_set_errno();
+                continue;
+            }
+
+            if(bind(fd, cursor->ai_addr, cursor->ai_addrlen) < 0) {
+                copl_net_set_errno();
+                close(fd);
+                continue;
+            }
+
+            bound = fd;
+            break;
+        }
+
+        freeaddrinfo(results);
+        return bound;
+    }
+
+    static int64_t copl_net_udp_connect(const char* host, int64_t port) {
+        if(host == NULL || host[0] == '\0' || port < 0 || port > 65535) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_DGRAM;
+        hints.ai_protocol = IPPROTO_UDP;
+
+        char service[32];
+        snprintf(service, sizeof(service), "%lld", (long long)port);
+
+        struct addrinfo* results = NULL;
+        int rc = getaddrinfo(host, service, &hints, &results);
+        if(rc != 0) {
+            copl_net_set_gai(rc);
+            return -1;
+        }
+
+        int64_t connected = -1;
+        for(struct addrinfo* cursor = results; cursor != NULL; cursor = cursor->ai_next) {
+            int fd = socket(cursor->ai_family, cursor->ai_socktype, cursor->ai_protocol);
+            if(fd < 0) {
+                copl_net_set_errno();
+                continue;
+            }
+
+            int result;
+            do {
+                result = connect(fd, cursor->ai_addr, cursor->ai_addrlen);
+            } while(result < 0 && errno == EINTR);
+
+            if(result == 0) {
+                connected = fd;
+                break;
+            }
+
+            copl_net_set_errno();
+            close(fd);
+        }
+
+        freeaddrinfo(results);
+        return connected;
+    }
+
+    static int64_t copl_net_udp_sendto(int64_t fd, const char* host, int64_t port, const void* data, int64_t length) {
+        if(host == NULL || host[0] == '\0' || port < 0 || port > 65535 || length < 0) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_DGRAM;
+        hints.ai_protocol = IPPROTO_UDP;
+
+        char service[32];
+        snprintf(service, sizeof(service), "%lld", (long long)port);
+
+        struct addrinfo* results = NULL;
+        int rc = getaddrinfo(host, service, &hints, &results);
+        if(rc != 0) {
+            copl_net_set_gai(rc);
+            return -1;
+        }
+
+        int64_t sent_total = -1;
+        for(struct addrinfo* cursor = results; cursor != NULL; cursor = cursor->ai_next) {
+            ssize_t sent;
+            do {
+                sent = sendto((int)fd, data, (size_t)length, MSG_NOSIGNAL, cursor->ai_addr, cursor->ai_addrlen);
+            } while(sent < 0 && errno == EINTR);
+
+            if(sent >= 0) {
+                sent_total = (int64_t)sent;
+                break;
+            }
+            copl_net_set_errno();
+        }
+
+        freeaddrinfo(results);
+        return sent_total;
+    }
+
+    static _Thread_local char copl_net_udp_peer_host_buffer[128];
+    static _Thread_local int copl_net_udp_peer_port_value = 0;
+
+    static int64_t copl_net_udp_recvfrom(int64_t fd, void* data, int64_t length) {
+        if(length < 0) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+
+        struct sockaddr_storage address;
+        socklen_t address_length = sizeof(address);
+        ssize_t received;
+        do {
+            received = recvfrom((int)fd, data, (size_t)length, 0, (struct sockaddr*)&address, &address_length);
+        } while(received < 0 && errno == EINTR);
+
+        if(received < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+
+        copl_net_udp_peer_host_buffer[0] = '\0';
+        copl_net_udp_peer_port_value = 0;
+
+        char service[32];
+        service[0] = '\0';
+        int rc = getnameinfo(
+            (struct sockaddr*)&address,
+            address_length,
+            copl_net_udp_peer_host_buffer,
+            sizeof(copl_net_udp_peer_host_buffer),
+            service,
+            sizeof(service),
+            NI_NUMERICHOST | NI_NUMERICSERV
+        );
+
+        if(rc == 0) {
+            copl_net_udp_peer_port_value = atoi(service);
+        } else if(address.ss_family == AF_INET) {
+            struct sockaddr_in* value = (struct sockaddr_in*)&address;
+            inet_ntop(AF_INET, &value->sin_addr, copl_net_udp_peer_host_buffer, sizeof(copl_net_udp_peer_host_buffer));
+            copl_net_udp_peer_port_value = (int)ntohs(value->sin_port);
+        } else if(address.ss_family == AF_INET6) {
+            struct sockaddr_in6* value = (struct sockaddr_in6*)&address;
+            inet_ntop(AF_INET6, &value->sin6_addr, copl_net_udp_peer_host_buffer, sizeof(copl_net_udp_peer_host_buffer));
+            copl_net_udp_peer_port_value = (int)ntohs(value->sin6_port);
+        }
+
+        return received;
+    }
+
+    static copl_array copl_net_udp_last_host(void) {
+        return copl_string_from_cstr(copl_net_udp_peer_host_buffer);
+    }
+
+    static int64_t copl_net_udp_last_port(void) {
+        return (int64_t)copl_net_udp_peer_port_value;
+    }
+
+    static int64_t copl_net_udp_sendto_chars(int64_t fd, const char* host, int64_t port, const void* data, int64_t length) {
+        return copl_net_udp_sendto(fd, host, port, data, length);
+    }
+
+    static int64_t copl_net_udp_sendto_bytes(int64_t fd, const char* host, int64_t port, const void* data, int64_t length) {
+        return copl_net_udp_sendto(fd, host, port, data, length);
+    }
+
+    static int64_t copl_net_udp_recvfrom_chars(int64_t fd, void* data, int64_t length) {
+        return copl_net_udp_recvfrom(fd, data, length);
+    }
+
+    static int64_t copl_net_udp_recvfrom_bytes(int64_t fd, void* data, int64_t length) {
+        return copl_net_udp_recvfrom(fd, data, length);
+    }
+
+    static int64_t copl_net_local_port(int64_t fd) {
+        struct sockaddr_storage address;
+        socklen_t length = sizeof(address);
+        if(getsockname((int)fd, (struct sockaddr*)&address, &length) < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+        if(address.ss_family == AF_INET) {
+            return (int64_t)ntohs(((struct sockaddr_in*)&address)->sin_port);
+        }
+        if(address.ss_family == AF_INET6) {
+            return (int64_t)ntohs(((struct sockaddr_in6*)&address)->sin6_port);
+        }
+        copl_net_error_value = EAFNOSUPPORT;
+        copl_net_error_gai = 0;
+        return -1;
+    }
+
+    static int64_t copl_net_accept(int64_t fd, int64_t timeout_ms) {
+        if(timeout_ms >= 0) {
+            struct pollfd descriptor;
+            descriptor.fd = (int)fd;
+            descriptor.events = POLLIN;
+            descriptor.revents = 0;
+
+            int wait;
+            do {
+                wait = poll(&descriptor, 1, (int)timeout_ms);
+            } while(wait < 0 && errno == EINTR);
+
+            if(wait == 0) {
+                copl_net_error_value = ETIMEDOUT;
+                copl_net_error_gai = 0;
+                return -1;
+            }
+            if(wait < 0) {
+                copl_net_set_errno();
+                return -1;
+            }
+        }
+
+        int accepted;
+        do {
+            accepted = accept((int)fd, NULL, NULL);
+        } while(accepted < 0 && errno == EINTR);
+
+        if(accepted < 0) {
+            copl_net_set_errno();
+        }
+        return (int64_t)accepted;
+    }
+
+    static int64_t copl_net_send(int64_t fd, const void* data, int64_t length) {
+        if(length < 0) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+        if(length == 0) {
+            return 0;
+        }
+
+        const char* bytes = (const char*)data;
+        int64_t total = 0;
+        while(total < length) {
+            ssize_t sent = send((int)fd, bytes + total, (size_t)(length - total), MSG_NOSIGNAL);
+            if(sent < 0) {
+                if(errno == EINTR) {
+                    continue;
+                }
+                copl_net_set_errno();
+                return -1;
+            }
+            if(sent == 0) {
+                break;
+            }
+            total += (int64_t)sent;
+        }
+        return total;
+    }
+
+    static int64_t copl_net_recv(int64_t fd, void* data, int64_t length) {
+        if(length < 0) {
+            copl_net_error_value = EINVAL;
+            copl_net_error_gai = 0;
+            return -1;
+        }
+        if(length == 0) {
+            return 0;
+        }
+
+        ssize_t received;
+        do {
+            received = recv((int)fd, data, (size_t)length, 0);
+        } while(received < 0 && errno == EINTR);
+
+        if(received < 0) {
+            copl_net_set_errno();
+        }
+        return (int64_t)received;
+    }
+
+    static int64_t copl_net_send_chars(int64_t fd, const void* data, int64_t length) {
+        return copl_net_send(fd, data, length);
+    }
+
+    static int64_t copl_net_send_bytes(int64_t fd, const void* data, int64_t length) {
+        return copl_net_send(fd, data, length);
+    }
+
+    static int64_t copl_net_recv_chars(int64_t fd, void* data, int64_t length) {
+        return copl_net_recv(fd, data, length);
+    }
+
+    static int64_t copl_net_recv_bytes(int64_t fd, void* data, int64_t length) {
+        return copl_net_recv(fd, data, length);
+    }
+
+    static int64_t copl_net_close(int64_t fd) {
+        if(fd < 0) {
+            return 0;
+        }
+        return (int64_t)close((int)fd);
+    }
+
+    static int64_t copl_net_shutdown(int64_t fd, int64_t how) {
+        int result = shutdown((int)fd, (int)how);
+        if(result < 0) {
+            copl_net_set_errno();
+        }
+        return (int64_t)result;
+    }
+
+    static int copl_net_set_one_timeout(int fd, int option, int64_t milliseconds) {
+        struct timeval timeout;
+        timeout.tv_sec = (time_t)(milliseconds / 1000);
+        timeout.tv_usec = (suseconds_t)((milliseconds % 1000) * 1000);
+        return setsockopt(fd, SOL_SOCKET, option, &timeout, sizeof(timeout));
+    }
+
+    static int64_t copl_net_set_timeout(int64_t fd, int64_t read_ms, int64_t write_ms) {
+        if(read_ms >= 0 && copl_net_set_one_timeout((int)fd, SO_RCVTIMEO, read_ms) < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+        if(write_ms >= 0 && copl_net_set_one_timeout((int)fd, SO_SNDTIMEO, write_ms) < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+        return 0;
+    }
+
+    static int64_t copl_net_set_blocking(int64_t fd, int64_t blocking) {
+        int flags = fcntl((int)fd, F_GETFL, 0);
+        if(flags < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+
+        if(blocking != 0) {
+            flags &= ~O_NONBLOCK;
+        } else {
+            flags |= O_NONBLOCK;
+        }
+
+        if(fcntl((int)fd, F_SETFL, flags) < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+        return 0;
+    }
+
+    static int64_t copl_net_wait_readable(int64_t fd, int64_t timeout_ms) {
+        struct pollfd descriptor;
+        descriptor.fd = (int)fd;
+        descriptor.events = POLLIN;
+        descriptor.revents = 0;
+
+        int wait;
+        do {
+            wait = poll(&descriptor, 1, timeout_ms < 0 ? -1 : (int)timeout_ms);
+        } while(wait < 0 && errno == EINTR);
+
+        if(wait < 0) {
+            copl_net_set_errno();
+            return -1;
+        }
+        return wait == 0 ? 0 : 1;
+    }
+}
+
+namespace net {
+    private extern class Native {
+        public extern static int copl_net_last_error();
+        public extern static int copl_net_error_is_timeout();
+        public extern static char[] copl_net_last_error_message();
+        public extern static int copl_net_tcp_connect(char[] host, int port, int timeoutMs);
+        public extern static int copl_net_tcp_listen(char[] host, int port, int backlog);
+        public extern static int copl_net_local_port(int fd);
+        public extern static int copl_net_accept(int fd, int timeoutMs);
+        public extern static int copl_net_send_chars(int fd, char[] data, int length);
+        public extern static int copl_net_send_bytes(int fd, byte[] data, int length);
+        public extern static int copl_net_recv_chars(int fd, char[] data, int length);
+        public extern static int copl_net_recv_bytes(int fd, byte[] data, int length);
+        public extern static int copl_net_udp_bind(char[] host, int port);
+        public extern static int copl_net_udp_connect(char[] host, int port);
+        public extern static int copl_net_udp_sendto_chars(int fd, char[] host, int port, char[] data, int length);
+        public extern static int copl_net_udp_sendto_bytes(int fd, char[] host, int port, byte[] data, int length);
+        public extern static int copl_net_udp_recvfrom_chars(int fd, char[] data, int length);
+        public extern static int copl_net_udp_recvfrom_bytes(int fd, byte[] data, int length);
+        public extern static char[] copl_net_udp_last_host();
+        public extern static int copl_net_udp_last_port();
+        public extern static int copl_net_close(int fd);
+        public extern static int copl_net_shutdown(int fd, int how);
+        public extern static int copl_net_set_timeout(int fd, int readMs, int writeMs);
+        public extern static int copl_net_set_blocking(int fd, int blocking);
+        public extern static int copl_net_wait_readable(int fd, int timeoutMs);
+    }
+}

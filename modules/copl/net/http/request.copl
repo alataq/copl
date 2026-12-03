@@ -1,0 +1,56 @@
+import copl.net.http.headers;
+import copl.net.url;
+import copl.string;
+
+namespace net::http {
+    public class Request {
+        public std::String method;
+        public net::Url url;
+        public Headers headers;
+        public byte[] body;
+        public int bodyLength;
+
+        public int connectTimeoutMilliseconds;
+        public int readTimeoutMilliseconds;
+        public int writeTimeoutMilliseconds;
+        public int maxHeaderBytes;
+        public int maxBodyBytes;
+        public int maxRedirects;
+        public bool followRedirects;
+
+        public Request(std::String method, net::Url url) {
+            self.method = method;
+            self.url = url;
+            self.headers = new Headers();
+            byte[1] empty = [...0];
+            self.body = empty;
+            self.bodyLength = 0;
+
+            self.connectTimeoutMilliseconds = 10000;
+            self.readTimeoutMilliseconds = 30000;
+            self.writeTimeoutMilliseconds = 30000;
+            self.maxHeaderBytes = 65536;
+            self.maxBodyBytes = 16777216;
+            self.maxRedirects = 10;
+            self.followRedirects = true;
+        }
+
+        public void setBody(byte[] body, int length) {
+            self.body = body;
+            self.bodyLength = length;
+        }
+
+        public void setBodyText(char[] text) {
+            byte[] data = new byte[text.len];
+            for(int i = 0; i < text.len; i++) {
+                data[i] = byte(text[i]);
+            }
+            self.body = data;
+            self.bodyLength = text.len;
+        }
+
+        public bool hasBody() {
+            return self.bodyLength > 0;
+        }
+    }
+}

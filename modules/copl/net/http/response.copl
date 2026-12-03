@@ -1,0 +1,47 @@
+import copl.net.http.headers;
+import copl.net.url;
+import copl.string;
+
+namespace net::http {
+    public class Response {
+        public std::String protocol;
+        public int status;
+        public std::String reason;
+        public Headers headers;
+        public byte[] body;
+        public int bodyLength;
+        public net::Url? finalUrl;
+        public int redirectCount;
+
+        public Response() {
+            self.protocol = new std::String();
+            self.status = 0;
+            self.reason = new std::String();
+            self.headers = new Headers();
+            byte[1] empty = [...0];
+            self.body = empty;
+            self.bodyLength = 0;
+            self.finalUrl = null;
+            self.redirectCount = 0;
+        }
+
+        public std::String? header(std::String name) {
+            return self.headers.get(name);
+        }
+
+        public std::String? header(char[] name) {
+            return self.headers.get(new std::String(name));
+        }
+
+        public std::String bodyText() {
+            if(self.bodyLength <= 0) {
+                return new std::String();
+            }
+            char[self.bodyLength] text = [...0];
+            for(int i = 0; i < self.bodyLength; i++) {
+                text[i] = char(self.body[i]);
+            }
+            return new std::String(text);
+        }
+    }
+}

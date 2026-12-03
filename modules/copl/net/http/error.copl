@@ -1,0 +1,34 @@
+import copl.string;
+
+namespace net::http {
+    public enum HttpErrorKind {
+        None,
+        InvalidUrl,
+        UnsupportedScheme,
+        Connect,
+        Timeout,
+        Write,
+        Read,
+        MalformedStatus,
+        MalformedHeader,
+        InvalidContentLength,
+        ConflictingFraming,
+        ChunkedEncoding,
+        BodyTooLarge,
+        HeadersTooLarge,
+        TooManyRedirects,
+        UnsupportedTransferEncoding
+    }
+
+    public class HttpError {
+        public HttpErrorKind kind;
+        public int code;
+        public std::String message;
+
+        public HttpError(HttpErrorKind kind, int code, std::String message) {
+            self.kind = kind;
+            self.code = code;
+            self.message = message;
+        }
+    }
+}

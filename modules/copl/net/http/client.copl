@@ -1,0 +1,215 @@
+import copl.net.http.error;
+import copl.net.http.headers;
+import copl.net.http.parser;
+import copl.net.http.reader;
+import copl.net.http.request;
+import copl.net.http.response;
+import copl.net.socket;
+import copl.net.url;
+import copl.string;
+
+namespace net::http {
+    public class Client {
+        private HttpError? error;
+
+        public Client() {
+            self.error = null;
+        }
+
+        public HttpError? lastError() {
+            return self.error;
+        }
+
+        public Response? get(std::String url) {
+            Request request = new Request(new std::String("GET"), new net::Url(url));
+            return self.send(request);
+        }
+
+        public Response? getUrl(net::Url url) {
+            Request request = new Request(new std::String("GET"), url);
+            return self.send(request);
+        }
+
+        public Response? post(std::String url, byte[] body, int bodyLength) {
+            Request request = new Request(new std::String("POST"), new net::Url(url));
+            request.setBody(body, bodyLength);
+            return self.send(request);
+        }
+
+        public Response? send(Request request) {
+            self.error = null;
+
+            std::String method = request.method;
+            net::Url target = request.url;
+            Headers headers = request.headers;
+            byte[] body = request.body;
+            int bodyLength = request.bodyLength;
+            int redirects = 0;
+
+            for(;;) {
+                Response? maybeResponse = self.sendOnce(request, method, target, headers, body, bodyLength);
+                Response response = new Response();
+                if(maybeResponse != null) {
+                    response = maybeResponse;
+                } else {
+                    return null;
+                }
+                response.finalUrl = target;
+                response.redirectCount = redirects;
+
+                if(!request.followRedirects || !self.isRedirect(response.status)) {
+                    return response;
+                }
+
+                std::String? maybeLocation = response.headers.get(new std::String("location"));
+                std::String location = new std::String();
+                if(maybeLocation != null) {
+                    location = maybeLocation;
+                } else {
+                    return response;
+                }
+                if(redirects >= request.maxRedirects) {
+                    self.fail(HttpErrorKind.TooManyRedirects, "redirect limit exceeded");
+                    return null;
+                }
+
+                net::Url next = target.resolve(location);
+                if(!target.host.equals(next.host) || target.port != next.port) {
+                    headers = Client.safeRedirectHeaders(headers);
+                }
+
+                if(response.status != 307 && response.status != 308) {
+                    if(!method.equals(new std::String("HEAD"))) {
+                        method = new std::String("GET");
+                        bodyLength = 0;
+                        byte[1] empty = [...0];
+                        body = empty;
+                    }
+                }
+
+                target = next;
+                redirects++;
+            }
+            return null;
+        }
+
+        private Response? sendOnce(Request request, std::String method, net::Url target, Headers headers, byte[] body, int bodyLength) {
+            if(!target.isValid()) {
+                self.fail(HttpErrorKind.InvalidUrl, "invalid URL");
+                return null;
+            }
+            if(!target.isHttp()) {
+                self.fail(HttpErrorKind.UnsupportedScheme, "only http URLs are supported");
+                return null;
+            }
+
+            net::TcpSocket? connection = TcpSocket.connect(
+                target.host,
+                target.port,
+                request.connectTimeoutMilliseconds
+            );
+            net::TcpSocket socket = new net::TcpSocket(-1);
+            if(connection != null) {
+                socket = connection;
+            } else {
+                self.fail(HttpErrorKind.Connect, NetError.lastMessage());
+                return null;
+            }
+            socket.setReadTimeout(request.readTimeoutMilliseconds);
+            socket.setWriteTimeout(request.writeTimeoutMilliseconds);
+
+            std::String head = self.buildHead(method, target, headers, bodyLength);
+            int sent = socket.send(head.toArray());
+            if(sent != head.getLength()) {
+                socket.close();
+                self.fail(HttpErrorKind.Write, NetError.lastMessage());
+                return null;
+            }
+
+            if(bodyLength > 0) {
+                int bodySent = socket.sendBytes(body, bodyLength);
+                if(bodySent != bodyLength) {
+                    socket.close();
+                    self.fail(HttpErrorKind.Write, NetError.lastMessage());
+                    return null;
+                }
+            }
+
+            Reader reader = new Reader(socket);
+            Parser parser = new Parser();
+            Response? maybeResponse = parser.parse(
+                reader,
+                method.equals(new std::String("HEAD")),
+                request.maxHeaderBytes,
+                request.maxBodyBytes
+            );
+            socket.close();
+
+            Response response = new Response();
+            if(maybeResponse != null) {
+                response = maybeResponse;
+            } else {
+                self.error = parser.lastError();
+                return null;
+            }
+            response.finalUrl = target;
+            return response;
+        }
+
+        private std::String buildHead(std::String method, net::Url target, Headers headers, int bodyLength) {
+            std::String head = method.concat(" ").concat(target.requestTarget()).concat(" HTTP/1.1\r\n");
+            if(!headers.contains(new std::String("host"))) {
+                head = head.concat("Host: ").concat(target.hostHeader()).concat("\r\n");
+            }
+            if(!headers.contains(new std::String("connection"))) {
+                head = head.concat("Connection: close\r\n");
+            }
+            if(!headers.contains(new std::String("user-agent"))) {
+                head = head.concat("User-Agent: COPL\r\n");
+            }
+
+            bool needsLength = bodyLength > 0
+                || method.equals(new std::String("POST"))
+                || method.equals(new std::String("PUT"))
+                || method.equals(new std::String("PATCH"));
+            if(needsLength && !headers.contains(new std::String("content-length"))) {
+                head = head.concat("Content-Length: ").concat(String.format("%d", bodyLength)).concat("\r\n");
+            }
+
+            for(int i = 0; i < headers.getLength(); i++) {
+                Header current = headers.getEntry(i);
+                head = head.concat(current.name).concat(": ").concat(current.value).concat("\r\n");
+            }
+            return head.concat("\r\n");
+        }
+
+        private static Headers safeRedirectHeaders(Headers headers) {
+            Headers filtered = new Headers();
+            for(int i = 0; i < headers.getLength(); i++) {
+                std::String name = headers.nameAt(i);
+                if(!Headers.nameEquals(name, new std::String("authorization"))
+                    && !Headers.nameEquals(name, new std::String("proxy-authorization"))
+                    && !Headers.nameEquals(name, new std::String("cookie"))) {
+                    filtered.add(name, headers.valueAt(i));
+                }
+            }
+            return filtered;
+        }
+
+        private bool isRedirect(int status) {
+            return status == 301
+                || status == 302
+                || status == 303
+                || status == 307
+                || status == 308;
+        }
+
+        private void fail(HttpErrorKind kind, std::String message) {
+            self.error = new HttpError(kind, 0, message);
+        }
+
+        private void fail(HttpErrorKind kind, char[] message) {
+            self.fail(kind, new std::String(message));
+        }
+    }
+}

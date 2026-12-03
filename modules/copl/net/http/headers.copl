@@ -1,0 +1,94 @@
+import copl.string;
+import copl.vector;
+
+namespace net::http {
+    public class Header {
+        public std::String name;
+        public std::String value;
+
+        public Header(std::String name, std::String value) {
+            self.name = name;
+            self.value = value;
+        }
+
+        public bool nameEquals(std::String other) {
+            return Headers.nameEquals(self.name, other);
+        }
+    }
+
+    public class Headers {
+        private std::Vector<Header> entries;
+
+        public Headers() {
+            self.entries = new std::Vector<Header>();
+        }
+
+        public void add(std::String name, std::String value) {
+            self.entries.add(new Header(name, value));
+        }
+
+        public void add(char[] name, char[] value) {
+            self.add(new std::String(name), new std::String(value));
+        }
+
+        public std::String? get(std::String name) {
+            for(int i = 0; i < self.entries.getLength(); i++) {
+                Header current = self.entries.get(i);
+                if(Headers.nameEquals(current.name, name)) {
+                    return current.value;
+                }
+            }
+            return null;
+        }
+
+        public std::Vector<std::String> getAll(std::String name) {
+            std::Vector<std::String> result = new std::Vector<std::String>();
+            for(int i = 0; i < self.entries.getLength(); i++) {
+                Header current = self.entries.get(i);
+                if(Headers.nameEquals(current.name, name)) {
+                    result.add(current.value);
+                }
+            }
+            return result;
+        }
+
+        public bool contains(std::String name) {
+            return self.get(name) != null;
+        }
+
+        public int getLength() {
+            return self.entries.getLength();
+        }
+
+        public Header getEntry(int index) {
+            return self.entries.get(index);
+        }
+
+        public std::String nameAt(int index) {
+            return self.entries.get(index).name;
+        }
+
+        public std::String valueAt(int index) {
+            return self.entries.get(index).value;
+        }
+
+        public static bool nameEquals(std::String left, std::String right) {
+            if(left.getLength() != right.getLength()) {
+                return false;
+            }
+            for(int i = 0; i < left.getLength(); i++) {
+                if(Headers.lower(left.charAt(i)) != Headers.lower(right.charAt(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static char lower(char value) {
+            if(value >= 'A' && value <= 'Z') {
+                return char(int(value) + 32);
+            }
+            return value;
+        }
+    }
+}

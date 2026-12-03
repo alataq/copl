@@ -1,0 +1,342 @@
+import copl.net.native;
+import copl.string;
+
+namespace net {
+    public class NetError {
+        public static int lastError() {
+            return Native.copl_net_last_error();
+        }
+
+        public static std::String lastMessage() {
+            return new std::String(Native.copl_net_last_error_message());
+        }
+
+        public static bool lastErrorWasTimeout() {
+            return Native.copl_net_error_is_timeout() != 0;
+        }
+    }
+
+    public class TcpSocket {
+        private int fd;
+
+        public TcpSocket(int fd) {
+            self.fd = fd;
+        }
+
+        public bool isValid() {
+            return self.fd >= 0;
+        }
+
+        public int getFd() {
+            return self.fd;
+        }
+
+        public int detach() {
+            int value = self.fd;
+            self.fd = -1;
+            return value;
+        }
+
+        public void setReadTimeout(int milliseconds) {
+            Native.copl_net_set_timeout(self.fd, milliseconds, -1);
+        }
+
+        public void setWriteTimeout(int milliseconds) {
+            Native.copl_net_set_timeout(self.fd, -1, milliseconds);
+        }
+
+        public void setTimeout(int readMilliseconds, int writeMilliseconds) {
+            Native.copl_net_set_timeout(self.fd, readMilliseconds, writeMilliseconds);
+        }
+
+        public void setBlocking(bool blocking) {
+            Native.copl_net_set_blocking(self.fd, blocking ? 1 : 0);
+        }
+
+        public int waitReadable(int milliseconds) {
+            return Native.copl_net_wait_readable(self.fd, milliseconds);
+        }
+
+        public int send(char[] data) {
+            return Native.copl_net_send_chars(self.fd, data, data.len);
+        }
+
+        public int send(char[] data, int length) {
+            return Native.copl_net_send_chars(self.fd, data, length);
+        }
+
+        public int sendBytes(byte[] data) {
+            return Native.copl_net_send_bytes(self.fd, data, data.len);
+        }
+
+        public int sendBytes(byte[] data, int length) {
+            return Native.copl_net_send_bytes(self.fd, data, length);
+        }
+
+        public int receive(char[] buffer) {
+            return Native.copl_net_recv_chars(self.fd, buffer, buffer.len);
+        }
+
+        public int receiveBytes(byte[] buffer) {
+            return Native.copl_net_recv_bytes(self.fd, buffer, buffer.len);
+        }
+
+        public void shutdownRead() {
+            Native.copl_net_shutdown(self.fd, 0);
+        }
+
+        public void shutdownWrite() {
+            Native.copl_net_shutdown(self.fd, 1);
+        }
+
+        public void close() {
+            if(self.fd < 0) {
+                return;
+            }
+            Native.copl_net_close(self.fd);
+            self.fd = -1;
+        }
+
+        internal __finalize() {
+            self.close();
+        }
+
+        public static TcpSocket? connect(std::String host, int port) {
+            return TcpSocket.connect(host, port, -1);
+        }
+
+        public static TcpSocket? connect(std::String host, int port, int timeoutMilliseconds) {
+            int fd = Native.copl_net_tcp_connect(host.toArray(), port, timeoutMilliseconds);
+            if(fd < 0) {
+                return null;
+            }
+            return new TcpSocket(fd);
+        }
+    }
+
+    public class TcpListener {
+        private int fd;
+
+        public TcpListener(int fd) {
+            self.fd = fd;
+        }
+
+        public bool isValid() {
+            return self.fd >= 0;
+        }
+
+        public int getFd() {
+            return self.fd;
+        }
+
+        public int getPort() {
+            return Native.copl_net_local_port(self.fd);
+        }
+
+        public void setBlocking(bool blocking) {
+            Native.copl_net_set_blocking(self.fd, blocking ? 1 : 0);
+        }
+
+        public TcpSocket? accept() {
+            return self.accept(-1);
+        }
+
+        public TcpSocket? accept(int timeoutMilliseconds) {
+            int accepted = Native.copl_net_accept(self.fd, timeoutMilliseconds);
+            if(accepted < 0) {
+                return null;
+            }
+            return new TcpSocket(accepted);
+        }
+
+        public void close() {
+            if(self.fd < 0) {
+                return;
+            }
+            Native.copl_net_close(self.fd);
+            self.fd = -1;
+        }
+
+        internal __finalize() {
+            self.close();
+        }
+
+        public static TcpListener? bind(std::String host, int port, int backlog) {
+            int fd = Native.copl_net_tcp_listen(host.toArray(), port, backlog);
+            if(fd < 0) {
+                return null;
+            }
+            return new TcpListener(fd);
+        }
+
+        public static TcpListener? bind(std::String host, int port) {
+            return TcpListener.bind(host, port, 128);
+        }
+
+        public static TcpListener? bindAny(int port) {
+            return TcpListener.bind(new std::String(""), port, 128);
+        }
+
+        public static TcpListener? bindAny(int port, int backlog) {
+            return TcpListener.bind(new std::String(""), port, backlog);
+        }
+    }
+
+    public class UdpDatagram {
+        public std::String host;
+        public int port;
+        public char[] data;
+        public int length;
+
+        public UdpDatagram(std::String host, int port, char[] data, int length) {
+            self.host = host;
+            self.port = port;
+            self.data = data;
+            self.length = length;
+        }
+    }
+
+    public class UdpBinaryDatagram {
+        public std::String host;
+        public int port;
+        public byte[] data;
+        public int length;
+
+        public UdpBinaryDatagram(std::String host, int port, byte[] data, int length) {
+            self.host = host;
+            self.port = port;
+            self.data = data;
+            self.length = length;
+        }
+    }
+
+    public class UdpSocket {
+        private int fd;
+
+        public UdpSocket(int fd) {
+            self.fd = fd;
+        }
+
+        public bool isValid() {
+            return self.fd >= 0;
+        }
+
+        public int getFd() {
+            return self.fd;
+        }
+
+        public int getPort() {
+            return Native.copl_net_local_port(self.fd);
+        }
+
+        public void setReadTimeout(int milliseconds) {
+            Native.copl_net_set_timeout(self.fd, milliseconds, -1);
+        }
+
+        public void setWriteTimeout(int milliseconds) {
+            Native.copl_net_set_timeout(self.fd, -1, milliseconds);
+        }
+
+        public void setTimeout(int readMilliseconds, int writeMilliseconds) {
+            Native.copl_net_set_timeout(self.fd, readMilliseconds, writeMilliseconds);
+        }
+
+        public void setBlocking(bool blocking) {
+            Native.copl_net_set_blocking(self.fd, blocking ? 1 : 0);
+        }
+
+        public int waitReadable(int milliseconds) {
+            return Native.copl_net_wait_readable(self.fd, milliseconds);
+        }
+
+        public int send(char[] data) {
+            return Native.copl_net_send_chars(self.fd, data, data.len);
+        }
+
+        public int send(char[] data, int length) {
+            return Native.copl_net_send_chars(self.fd, data, length);
+        }
+
+        public int sendBytes(byte[] data) {
+            return Native.copl_net_send_bytes(self.fd, data, data.len);
+        }
+
+        public int sendBytes(byte[] data, int length) {
+            return Native.copl_net_send_bytes(self.fd, data, length);
+        }
+
+        public int sendTo(std::String host, int port, char[] data) {
+            return self.sendTo(host, port, data, data.len);
+        }
+
+        public int sendTo(std::String host, int port, char[] data, int length) {
+            return Native.copl_net_udp_sendto_chars(self.fd, host.toArray(), port, data, length);
+        }
+
+        public int sendBytesTo(std::String host, int port, byte[] data) {
+            return self.sendBytesTo(host, port, data, data.len);
+        }
+
+        public int sendBytesTo(std::String host, int port, byte[] data, int length) {
+            return Native.copl_net_udp_sendto_bytes(self.fd, host.toArray(), port, data, length);
+        }
+
+        public int receive(char[] buffer) {
+            return Native.copl_net_udp_recvfrom_chars(self.fd, buffer, buffer.len);
+        }
+
+        public int receiveBytes(byte[] buffer) {
+            return Native.copl_net_udp_recvfrom_bytes(self.fd, buffer, buffer.len);
+        }
+
+        public UdpDatagram? receiveDatagram(char[] buffer) {
+            int count = self.receive(buffer);
+            if(count < 0) {
+                return null;
+            }
+            std::String host = new std::String(Native.copl_net_udp_last_host());
+            return new UdpDatagram(host, Native.copl_net_udp_last_port(), buffer, count);
+        }
+
+        public UdpBinaryDatagram? receiveBinaryDatagram(byte[] buffer) {
+            int count = self.receiveBytes(buffer);
+            if(count < 0) {
+                return null;
+            }
+            std::String host = new std::String(Native.copl_net_udp_last_host());
+            return new UdpBinaryDatagram(host, Native.copl_net_udp_last_port(), buffer, count);
+        }
+
+        public void close() {
+            if(self.fd < 0) {
+                return;
+            }
+            Native.copl_net_close(self.fd);
+            self.fd = -1;
+        }
+
+        internal __finalize() {
+            self.close();
+        }
+
+        public static UdpSocket? bind(std::String host, int port) {
+            int fd = Native.copl_net_udp_bind(host.toArray(), port);
+            if(fd < 0) {
+                return null;
+            }
+            return new UdpSocket(fd);
+        }
+
+        public static UdpSocket? bindAny(int port) {
+            return UdpSocket.bind(new std::String(""), port);
+        }
+
+        public static UdpSocket? connect(std::String host, int port) {
+            int fd = Native.copl_net_udp_connect(host.toArray(), port);
+            if(fd < 0) {
+                return null;
+            }
+            return new UdpSocket(fd);
+        }
+    }
+}

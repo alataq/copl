@@ -1,0 +1,463 @@
+import copl.string;
+import copl.vector;
+
+namespace net {
+    public class Url {
+        public std::String scheme;
+        public std::String userinfo;
+        public std::String host;
+        public int port;
+        public std::String path;
+        public std::String query;
+        public bool hasQuery;
+        public std::String fragment;
+        public bool hasFragment;
+        public bool valid;
+
+        public Url(std::String value) {
+            self.scheme = new std::String("http");
+            self.userinfo = new std::String();
+            self.host = new std::String();
+            self.port = 80;
+            self.path = new std::String("/");
+            self.query = new std::String();
+            self.hasQuery = false;
+            self.fragment = new std::String();
+            self.hasFragment = false;
+            self.valid = true;
+            self.parse(value);
+        }
+
+        private void parse(std::String value) {
+            int length = value.getLength();
+            int schemeEnd = -1;
+            for(int i = 0; i + 2 < length; i++) {
+                if(value.charAt(i) == ':' && value.charAt(i + 1) == '/' && value.charAt(i + 2) == '/') {
+                    schemeEnd = i;
+                    break;
+                }
+            }
+
+            int authorityStart = 0;
+            if(schemeEnd > 0) {
+                std::String candidate = value.substring(0, schemeEnd);
+                self.scheme = self.lower(candidate);
+                if(!self.isValidScheme(candidate)) {
+                    self.valid = false;
+                }
+                authorityStart = schemeEnd + 3;
+            } else if(length >= 2 && value.charAt(0) == '/' && value.charAt(1) == '/') {
+                authorityStart = 2;
+            }
+
+            int fragmentStart = -1;
+            for(int i = authorityStart; i < length; i++) {
+                if(value.charAt(i) == '#') {
+                    fragmentStart = i;
+                    break;
+                }
+            }
+
+            int contentEnd = length;
+            if(fragmentStart >= 0) {
+                contentEnd = fragmentStart;
+                self.fragment = value.substring(fragmentStart + 1, length);
+                self.hasFragment = true;
+            }
+
+            int queryStart = -1;
+            for(int i = authorityStart; i < contentEnd; i++) {
+                if(value.charAt(i) == '?') {
+                    queryStart = i;
+                    break;
+                }
+            }
+
+            int pathEnd = contentEnd;
+            if(queryStart >= 0) {
+                pathEnd = queryStart;
+                self.query = value.substring(queryStart + 1, contentEnd);
+                self.hasQuery = true;
+            }
+
+            int pathStart = pathEnd;
+            for(int i = authorityStart; i < pathEnd; i++) {
+                if(value.charAt(i) == '/') {
+                    pathStart = i;
+                    break;
+                }
+            }
+
+            std::String authority = value.substring(authorityStart, pathStart);
+            if(pathStart < pathEnd) {
+                self.path = value.substring(pathStart, pathEnd);
+            }
+            if(self.path.getLength() == 0) {
+                self.path = new std::String("/");
+            }
+
+            self.port = self.defaultPort();
+            self.parseAuthority(authority);
+        }
+
+        private void parseAuthority(std::String authority) {
+            int hostStart = 0;
+            int hostEnd = authority.getLength();
+            int portStart = -1;
+
+            for(int i = 0; i < authority.getLength(); i++) {
+                if(authority.charAt(i) == '@') {
+                    self.userinfo = authority.substring(0, i);
+                    hostStart = i + 1;
+                }
+            }
+
+            if(hostStart < authority.getLength() && authority.charAt(hostStart) == '[') {
+                int closing = -1;
+                for(int i = hostStart + 1; i < authority.getLength(); i++) {
+                    if(authority.charAt(i) == ']') {
+                        closing = i;
+                        break;
+                    }
+                }
+                if(closing < 0) {
+                    self.valid = false;
+                    hostEnd = authority.getLength();
+                } else {
+                    hostStart = hostStart + 1;
+                    hostEnd = closing;
+                    if(closing + 1 < authority.getLength()) {
+                        if(authority.charAt(closing + 1) == ':') {
+                            portStart = closing + 2;
+                        } else {
+                            self.valid = false;
+                        }
+                    }
+                }
+            } else {
+                int colon = -1;
+                for(int i = hostStart; i < authority.getLength(); i++) {
+                    if(authority.charAt(i) == ':') {
+                        colon = i;
+                    }
+                }
+                if(colon >= 0) {
+                    hostEnd = colon;
+                    portStart = colon + 1;
+                }
+            }
+
+            self.host = authority.substring(hostStart, hostEnd);
+            if(self.host.getLength() == 0) {
+                self.host = new std::String("localhost");
+            }
+
+            if(portStart >= 0) {
+                int parsed = self.parsePort(authority.substring(portStart, authority.getLength()));
+                if(parsed < 0) {
+                    self.valid = false;
+                } else {
+                    self.port = parsed;
+                }
+            }
+        }
+
+        private int parsePort(std::String value) {
+            if(value.getLength() == 0) {
+                return -1;
+            }
+            int result = 0;
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current < '0' || current > '9') {
+                    return -1;
+                }
+                result = result * 10 + int(current - '0');
+                if(result > 65535) {
+                    return -1;
+                }
+            }
+            return result;
+        }
+
+        private bool isValidScheme(std::String value) {
+            if(value.getLength() == 0) {
+                return false;
+            }
+            char first = value.charAt(0);
+            if(!self.isAlpha(first)) {
+                return false;
+            }
+            for(int i = 1; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(!self.isAlpha(current)
+                    && (current < '0' || current > '9')
+                    && current != '+'
+                    && current != '-'
+                    && current != '.') {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private bool isAlpha(char value) {
+            return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
+        }
+
+        private char lower(char value) {
+            if(value >= 'A' && value <= 'Z') {
+                return char(int(value) + 32);
+            }
+            return value;
+        }
+
+        private std::String lower(std::String value) {
+            std::String result = new std::String();
+            for(int i = 0; i < value.getLength(); i++) {
+                result = result.concat(self.lower(value.charAt(i)));
+            }
+            return result;
+        }
+
+        public bool isValid() {
+            return self.valid;
+        }
+
+        public bool isHttps() {
+            return self.scheme.equals("https");
+        }
+
+        public bool isHttp() {
+            return self.scheme.equals("http");
+        }
+
+        public int defaultPort() {
+            if(self.isHttps()) {
+                return 443;
+            }
+            return 80;
+        }
+
+        public bool hasIpv6Host() {
+            for(int i = 0; i < self.host.getLength(); i++) {
+                if(self.host.charAt(i) == ':') {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public std::String hostHeader() {
+            std::String result = new std::String();
+            if(self.hasIpv6Host()) {
+                result = new std::String("[").concat(self.host).concat("]");
+            } else {
+                result = new std::String(self.host);
+            }
+            if(self.port == self.defaultPort()) {
+                return result;
+            }
+            result = result.concat(":").concat(String.format("%d", self.port));
+            return result;
+        }
+
+        public std::String authority() {
+            std::String result = new std::String();
+            if(self.userinfo.getLength() > 0) {
+                result = self.userinfo.concat("@");
+            }
+            result = result.concat(self.hostHeader());
+            return result;
+        }
+
+        public std::String toString() {
+            std::String result = self.scheme.concat("://").concat(self.authority()).concat(self.path);
+            if(self.hasQuery) {
+                result = result.concat("?").concat(self.query);
+            }
+            if(self.hasFragment) {
+                result = result.concat("#").concat(self.fragment);
+            }
+            return result;
+        }
+
+        public Url resolve(std::String location) {
+            if(self.hasScheme(location)) {
+                Url absolute = new Url(location);
+                return absolute;
+            }
+
+            std::String rest = location;
+            std::String fragment = new std::String();
+            bool referenceHasFragment = false;
+            int hash = self.findChar(rest, '#', 0);
+            if(hash >= 0) {
+                fragment = rest.substring(hash + 1, rest.getLength());
+                rest = rest.substring(0, hash);
+                referenceHasFragment = true;
+            }
+
+            std::String query = new std::String();
+            bool referenceHasQuery = false;
+            int question = self.findChar(rest, '?', 0);
+            if(question >= 0) {
+                query = rest.substring(question + 1, rest.getLength());
+                rest = rest.substring(0, question);
+                referenceHasQuery = true;
+            }
+
+            if(self.hasScheme(rest)) {
+                Url absolute = new Url(location);
+                return absolute;
+            }
+            if(rest.getLength() >= 2 && rest.charAt(0) == '/' && rest.charAt(1) == '/') {
+                Url network = new Url(self.scheme.concat(":").concat(location));
+                return network;
+            }
+
+            std::String resultPath;
+            std::String resultQuery;
+            bool resultHasQuery;
+            if(rest.getLength() == 0) {
+                resultPath = self.path;
+                if(referenceHasQuery) {
+                    resultQuery = query;
+                    resultHasQuery = true;
+                } else {
+                    resultQuery = self.query;
+                    resultHasQuery = self.hasQuery;
+                }
+            } else {
+                if(rest.charAt(0) == '/') {
+                    resultPath = self.removeDotSegments(rest);
+                } else {
+                    resultPath = self.removeDotSegments(self.directory().concat(rest));
+                }
+                resultQuery = query;
+                resultHasQuery = referenceHasQuery;
+            }
+
+            std::String combined = self.scheme.concat("://").concat(self.authority()).concat(resultPath);
+            if(resultHasQuery) {
+                combined = combined.concat("?").concat(resultQuery);
+            }
+            if(referenceHasFragment) {
+                combined = combined.concat("#").concat(fragment);
+            }
+            Url result = new Url(combined);
+            return result;
+        }
+
+        private std::String directory() {
+            int lastSlash = -1;
+            for(int i = 0; i < self.path.getLength(); i++) {
+                if(self.path.charAt(i) == '/') {
+                    lastSlash = i;
+                }
+            }
+            if(lastSlash < 0) {
+                std::String fallback = new std::String("/");
+                return fallback;
+            }
+            std::String result = self.path.substring(0, lastSlash + 1);
+            return result;
+        }
+
+        private std::String removeDotSegments(std::String value) {
+            bool absolute = value.getLength() > 0 && value.charAt(0) == '/';
+            std::Vector<std::String> output = new std::Vector<std::String>();
+            int index = 0;
+
+            while(index < value.getLength()) {
+                while(index < value.getLength() && value.charAt(index) == '/') {
+                    index++;
+                }
+                if(index >= value.getLength()) {
+                    break;
+                }
+                int end = index;
+                while(end < value.getLength() && value.charAt(end) != '/') {
+                    end++;
+                }
+
+                std::String segment = value.substring(index, end);
+                if(segment.equals(".")) {
+                } else if(segment.equals("..")) {
+                    if(output.getLength() > 0) {
+                        std::Vector<std::String> reduced = new std::Vector<std::String>();
+                        for(int i = 0; i < output.getLength() - 1; i++) {
+                            reduced.add(output.get(i));
+                        }
+                        output = reduced;
+                    }
+                } else {
+                    output.add(segment);
+                }
+                index = end;
+            }
+
+            std::String result = new std::String();
+            if(absolute) {
+                result = new std::String("/");
+            }
+            for(int i = 0; i < output.getLength(); i++) {
+                if(i > 0) {
+                    result = result.concat("/");
+                }
+                result = result.concat(output.get(i));
+            }
+
+            bool trailing = value.getLength() > 0 && value.charAt(value.getLength() - 1) == '/';
+            bool finalDot = false;
+            int last = value.getLength();
+            while(last > 0 && value.charAt(last - 1) == '/') {
+                last--;
+            }
+            if(last > 0) {
+                int start = last - 1;
+                while(start > 0 && value.charAt(start - 1) != '/') {
+                    start--;
+                }
+                std::String finalSegment = value.substring(start, last);
+                finalDot = finalSegment.equals(".") || finalSegment.equals("..");
+            }
+            if((trailing || finalDot) && result.getLength() > 0 && result.charAt(result.getLength() - 1) != '/') {
+                result = result.concat("/");
+            }
+            if(result.getLength() == 0 && absolute) {
+                result = new std::String("/");
+            }
+            return result;
+        }
+
+        private bool hasScheme(std::String value) {
+            for(int i = 0; i + 2 < value.getLength(); i++) {
+                if(value.charAt(i) == ':' && value.charAt(i + 1) == '/' && value.charAt(i + 2) == '/') {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private int findChar(std::String value, char target, int start) {
+            for(int i = start; i < value.getLength(); i++) {
+                if(value.charAt(i) == target) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        public std::String requestTarget() {
+            std::String result = new std::String(self.path);
+            if(result.getLength() == 0) {
+                result = new std::String("/");
+            }
+            if(self.hasQuery) {
+                result = result.concat("?").concat(self.query);
+            }
+            return result;
+        }
+    }
+}

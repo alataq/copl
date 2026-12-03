@@ -1,0 +1,100 @@
+import copl.net.socket;
+import copl.string;
+import copl.vector;
+
+namespace net::http {
+    public class Reader {
+        private net::TcpSocket socket;
+        private byte[] buffer;
+        private int position;
+        private int length;
+        private bool eofReached;
+        private bool failed;
+        private bool timedOut;
+
+        public Reader(net::TcpSocket socket) {
+            self.socket = socket;
+            byte[4096] created = [...0];
+            self.buffer = created;
+            self.position = 0;
+            self.length = 0;
+            self.eofReached = false;
+            self.failed = false;
+            self.timedOut = false;
+        }
+
+        public bool isEof() {
+            return self.eofReached;
+        }
+
+        public bool hasFailed() {
+            return self.failed;
+        }
+
+        public bool hasTimedOut() {
+            return self.timedOut;
+        }
+
+        public int readByte() {
+            if(!self.fill()) {
+                return -1;
+            }
+            int value = int(self.buffer[self.position]);
+            self.position++;
+            return value;
+        }
+
+        public int peekByte() {
+            if(!self.fill()) {
+                return -1;
+            }
+            return int(self.buffer[self.position]);
+        }
+
+        public std::String? readLine(int maxBytes) {
+            std::Vector<char> line = new std::Vector<char>();
+            for(;;) {
+                int value = self.readByte();
+                if(value < 0) {
+                    self.eofReached = true;
+                    if(line.getLength() == 0) {
+                        return null;
+                    }
+                    return new std::String(line.toArray());
+                }
+                if(value == 10) {
+                    return new std::String(line.toArray());
+                }
+                if(value == 13) {
+                    if(self.peekByte() == 10) {
+                        self.readByte();
+                    }
+                    return new std::String(line.toArray());
+                }
+                if(line.getLength() >= maxBytes) {
+                    return null;
+                }
+                line.add(char(value));
+            }
+            return null;
+        }
+
+        private bool fill() {
+            if(self.position < self.length) {
+                return true;
+            }
+            int count = self.socket.receiveBytes(self.buffer);
+            if(count <= 0) {
+                self.eofReached = true;
+                if(count < 0) {
+                    self.failed = true;
+                    self.timedOut = NetError.lastErrorWasTimeout();
+                }
+                return false;
+            }
+            self.position = 0;
+            self.length = count;
+            return true;
+        }
+    }
+}

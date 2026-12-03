@@ -1,0 +1,465 @@
+import copl.net.http.error;
+import copl.net.http.headers;
+import copl.net.http.reader;
+import copl.net.http.response;
+import copl.string;
+import copl.vector;
+
+namespace net::http {
+    public class Parser {
+        private HttpError? error;
+
+        public Parser() {
+            self.error = null;
+        }
+
+        public HttpError? lastError() {
+            return self.error;
+        }
+
+        public Response? parse(Reader reader, bool headRequest, int maxHeaderBytes, int maxBodyBytes) {
+            self.error = null;
+            int interimCount = 0;
+
+            for(;;) {
+                std::String? maybeStatusLine = reader.readLine(maxHeaderBytes);
+                std::String statusLine = new std::String();
+                if(maybeStatusLine != null) {
+                    statusLine = maybeStatusLine;
+                } else {
+                    if(reader.hasFailed()) {
+                        self.readFailure(reader, "failed to read response");
+                    } else if(reader.isEof()) {
+                        self.fail(HttpErrorKind.MalformedStatus, "unexpected end of response");
+                    } else {
+                        self.fail(HttpErrorKind.HeadersTooLarge, "status line exceeds limit");
+                    }
+                    return null;
+                }
+
+                Response? maybeResponse = self.parseHead(reader, statusLine, maxHeaderBytes);
+                Response response = new Response();
+                if(maybeResponse != null) {
+                    response = maybeResponse;
+                } else {
+                    return null;
+                }
+
+                if(response.status >= 100 && response.status < 200 && response.status != 101) {
+                    interimCount++;
+                    if(interimCount > 10) {
+                        self.fail(HttpErrorKind.MalformedStatus, "too many interim responses");
+                        return null;
+                    }
+                    continue;
+                }
+
+                if(headRequest || response.status == 101 || response.status == 204 || response.status == 304) {
+                    byte[1] empty = [...0];
+                    response.body = empty;
+                    response.bodyLength = 0;
+                    return response;
+                }
+
+                std::Vector<std::String> encodings = response.headers.getAll(new std::String("transfer-encoding"));
+                bool hasEncoding = encodings.getLength() > 0;
+                bool chunked = false;
+                for(int i = 0; i < encodings.getLength(); i++) {
+                    if(self.containsToken(encodings.get(i), new std::String("chunked"))) {
+                        chunked = true;
+                    }
+                }
+
+                bool hasLength = response.headers.contains(new std::String("content-length"));
+                if(hasEncoding && hasLength) {
+                    self.fail(HttpErrorKind.ConflictingFraming, "transfer-encoding and content-length both present");
+                    return null;
+                }
+
+                if(hasEncoding) {
+                    if(!chunked) {
+                        self.fail(HttpErrorKind.UnsupportedTransferEncoding, "unsupported transfer-encoding");
+                        return null;
+                    }
+                    std::Vector<byte>? chunkedBody = self.readChunked(reader, maxHeaderBytes, maxBodyBytes);
+                    std::Vector<byte> body = new std::Vector<byte>();
+                    if(chunkedBody != null) {
+                        body = chunkedBody;
+                    } else {
+                        return null;
+                    }
+                    byte[] data = body.toArray();
+                    response.body = data;
+                    response.bodyLength = data.len;
+                    return response;
+                }
+
+                if(hasLength) {
+                    int length = self.contentLength(response.headers);
+                    if(length < 0) {
+                        return null;
+                    }
+                    if(length > maxBodyBytes) {
+                        self.fail(HttpErrorKind.BodyTooLarge, "content-length exceeds body limit");
+                        return null;
+                    }
+                    byte[] data = new byte[length];
+                    for(int i = 0; i < length; i++) {
+                        int value = reader.readByte();
+                        if(value < 0) {
+                            self.fail(HttpErrorKind.Read, "unexpected end of response body");
+                            return null;
+                        }
+                        data[i] = byte(value);
+                    }
+                    response.body = data;
+                    response.bodyLength = length;
+                    return response;
+                }
+
+                std::Vector<byte>? untilEof = self.readToEof(reader, maxBodyBytes);
+                std::Vector<byte> body = new std::Vector<byte>();
+                if(untilEof != null) {
+                    body = untilEof;
+                } else {
+                    return null;
+                }
+                byte[] data = body.toArray();
+                response.body = data;
+                response.bodyLength = data.len;
+                return response;
+            }
+            return null;
+        }
+
+        private Response? parseHead(Reader reader, std::String statusLine, int maxHeaderBytes) {
+            int firstSpace = self.findChar(statusLine, ' ', 0);
+            if(firstSpace <= 0) {
+                self.fail(HttpErrorKind.MalformedStatus, "invalid status line");
+                return null;
+            }
+            int secondSpace = self.findChar(statusLine, ' ', firstSpace + 1);
+
+            std::String statusText;
+            std::String reason;
+            if(secondSpace < 0) {
+                statusText = statusLine.substring(firstSpace + 1, statusLine.getLength());
+                reason = new std::String();
+            } else {
+                statusText = statusLine.substring(firstSpace + 1, secondSpace);
+                reason = self.trim(statusLine.substring(secondSpace + 1, statusLine.getLength()));
+            }
+
+            int status = self.parseDecimal(statusText);
+            if(status < 100 || status > 599) {
+                self.fail(HttpErrorKind.MalformedStatus, "invalid status code");
+                return null;
+            }
+
+            Response response = new Response();
+            response.protocol = statusLine.substring(0, firstSpace);
+            response.status = status;
+            response.reason = reason;
+
+            int headerBytes = statusLine.getLength() + 2;
+            for(;;) {
+                std::String? maybeLine = reader.readLine(maxHeaderBytes);
+                std::String line = new std::String();
+                if(maybeLine != null) {
+                    line = maybeLine;
+                } else {
+                    if(reader.hasFailed()) {
+                        self.readFailure(reader, "failed to read headers");
+                    } else if(reader.isEof()) {
+                        self.fail(HttpErrorKind.MalformedHeader, "unexpected end of headers");
+                    } else {
+                        self.fail(HttpErrorKind.HeadersTooLarge, "header line exceeds limit");
+                    }
+                    return null;
+                }
+                if(line.getLength() == 0) {
+                    return response;
+                }
+
+                headerBytes += line.getLength() + 2;
+                if(headerBytes > maxHeaderBytes) {
+                    self.fail(HttpErrorKind.HeadersTooLarge, "headers exceed limit");
+                    return null;
+                }
+
+                char first = line.charAt(0);
+                if(first == ' ' || first == '\t') {
+                    self.fail(HttpErrorKind.MalformedHeader, "folded headers are not supported");
+                    return null;
+                }
+
+                int colon = self.findChar(line, ':', 0);
+                if(colon <= 0) {
+                    self.fail(HttpErrorKind.MalformedHeader, "header line has no name");
+                    return null;
+                }
+
+                std::String name = self.trim(line.substring(0, colon));
+                if(!self.isHeaderNameValid(name)) {
+                    self.fail(HttpErrorKind.MalformedHeader, "invalid header name");
+                    return null;
+                }
+                std::String value = self.trim(line.substring(colon + 1, line.getLength()));
+                response.headers.add(name, value);
+            }
+            return null;
+        }
+
+        private int contentLength(Headers headers) {
+            std::Vector<std::String> values = headers.getAll(new std::String("content-length"));
+            if(values.getLength() != 1) {
+                self.fail(HttpErrorKind.InvalidContentLength, "expected one content-length value");
+                return -1;
+            }
+            std::String value = self.trim(values.get(0));
+            int parsed = self.parseDecimal(value);
+            if(parsed < 0) {
+                self.fail(HttpErrorKind.InvalidContentLength, "invalid content-length");
+                return -1;
+            }
+            return parsed;
+        }
+
+        private std::Vector<byte>? readChunked(Reader reader, int maxHeaderBytes, int maxBodyBytes) {
+            std::Vector<byte> body = new std::Vector<byte>();
+            for(;;) {
+                std::String? maybeSizeLine = reader.readLine(1024);
+                std::String sizeLine = new std::String();
+                if(maybeSizeLine != null) {
+                    sizeLine = maybeSizeLine;
+                } else {
+                    if(reader.hasFailed()) {
+                        self.readFailure(reader, "failed to read chunk size");
+                    } else {
+                        self.fail(HttpErrorKind.ChunkedEncoding, "missing chunk size");
+                    }
+                    return null;
+                }
+
+                std::String sizeText = sizeLine;
+                int semicolon = self.findChar(sizeLine, ';', 0);
+                if(semicolon >= 0) {
+                    sizeText = sizeLine.substring(0, semicolon);
+                }
+                sizeText = self.trim(sizeText);
+                int size = self.parseHex(sizeText);
+                if(size < 0) {
+                    self.fail(HttpErrorKind.ChunkedEncoding, "invalid chunk size");
+                    return null;
+                }
+
+                if(size == 0) {
+                    int trailerBytes = 0;
+                    for(;;) {
+                        std::String? maybeTrailer = reader.readLine(maxHeaderBytes);
+                        std::String trailer = new std::String();
+                        if(maybeTrailer != null) {
+                            trailer = maybeTrailer;
+                        } else {
+                            if(reader.hasFailed()) {
+                                self.readFailure(reader, "failed to read chunk trailer");
+                            } else {
+                                self.fail(HttpErrorKind.ChunkedEncoding, "invalid chunk trailer");
+                            }
+                            return null;
+                        }
+                        if(trailer.getLength() == 0) {
+                            return body;
+                        }
+                        trailerBytes += trailer.getLength() + 2;
+                        if(trailerBytes > maxHeaderBytes) {
+                            self.fail(HttpErrorKind.HeadersTooLarge, "chunk trailers exceed limit");
+                            return null;
+                        }
+                    }
+                }
+
+                if(body.getLength() + size > maxBodyBytes) {
+                    self.fail(HttpErrorKind.BodyTooLarge, "chunked body exceeds limit");
+                    return null;
+                }
+
+                for(int i = 0; i < size; i++) {
+                    int value = reader.readByte();
+                    if(value < 0) {
+                        self.fail(HttpErrorKind.ChunkedEncoding, "unexpected end of chunk");
+                        return null;
+                    }
+                    body.add(byte(value));
+                }
+
+                int terminator = reader.readByte();
+                if(terminator == 13) {
+                    if(reader.readByte() != 10) {
+                        self.fail(HttpErrorKind.ChunkedEncoding, "invalid chunk terminator");
+                        return null;
+                    }
+                } else if(terminator != 10) {
+                    self.fail(HttpErrorKind.ChunkedEncoding, "invalid chunk terminator");
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        private std::Vector<byte>? readToEof(Reader reader, int maxBodyBytes) {
+            std::Vector<byte> body = new std::Vector<byte>();
+            for(;;) {
+                int value = reader.readByte();
+                if(value < 0) {
+                    if(reader.hasFailed()) {
+                        self.readFailure(reader, "failed to read response body");
+                        return null;
+                    }
+                    return body;
+                }
+                if(body.getLength() >= maxBodyBytes) {
+                    self.fail(HttpErrorKind.BodyTooLarge, "response body exceeds limit");
+                    return null;
+                }
+                body.add(byte(value));
+            }
+            return null;
+        }
+
+        private bool fail(HttpErrorKind kind, char[] message) {
+            self.error = new HttpError(kind, 0, new std::String(message));
+            return false;
+        }
+
+        private bool readFailure(Reader reader, char[] message) {
+            if(reader.hasTimedOut()) {
+                return self.fail(HttpErrorKind.Timeout, message);
+            }
+            return self.fail(HttpErrorKind.Read, message);
+        }
+
+        private int findChar(std::String text, char value, int start) {
+            for(int i = start; i < text.getLength(); i++) {
+                if(text.charAt(i) == value) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private std::String trim(std::String text) {
+            int start = 0;
+            int end = text.getLength();
+            while(start < end) {
+                char value = text.charAt(start);
+                if(value != ' ' && value != '\t') {
+                    break;
+                }
+                start++;
+            }
+            while(end > start) {
+                char value = text.charAt(end - 1);
+                if(value != ' ' && value != '\t') {
+                    break;
+                }
+                end--;
+            }
+            return text.substring(start, end);
+        }
+
+        private int parseDecimal(std::String value) {
+            if(value.getLength() == 0) {
+                return -1;
+            }
+            int result = 0;
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current < '0' || current > '9') {
+                    return -1;
+                }
+                result = result * 10 + int(current - '0');
+                if(result > 2000000000) {
+                    return -1;
+                }
+            }
+            return result;
+        }
+
+        private int parseHex(std::String value) {
+            if(value.getLength() == 0) {
+                return -1;
+            }
+            int result = 0;
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                int digit = -1;
+                if(current >= '0' && current <= '9') {
+                    digit = int(current - '0');
+                } else if(current >= 'a' && current <= 'f') {
+                    digit = int(current - 'a') + 10;
+                } else if(current >= 'A' && current <= 'F') {
+                    digit = int(current - 'A') + 10;
+                }
+                if(digit < 0) {
+                    return -1;
+                }
+                result = result * 16 + digit;
+                if(result > 2000000000) {
+                    return -1;
+                }
+            }
+            return result;
+        }
+
+        private bool containsToken(std::String value, std::String token) {
+            if(token.getLength() == 0 || value.getLength() < token.getLength()) {
+                return false;
+            }
+            for(int i = 0; i + token.getLength() <= value.getLength(); i++) {
+                if(i > 0 && !self.isTokenBoundary(value.charAt(i - 1))) {
+                    continue;
+                }
+                int after = i + token.getLength();
+                if(after < value.getLength() && !self.isTokenBoundary(value.charAt(after))) {
+                    continue;
+                }
+                bool match = true;
+                for(int j = 0; j < token.getLength(); j++) {
+                    if(self.lower(value.charAt(i + j)) != self.lower(token.charAt(j))) {
+                        match = false;
+                        break;
+                    }
+                }
+                if(match) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool isTokenBoundary(char value) {
+            return value == ',' || value == ';' || value == ' ' || value == '\t';
+        }
+
+        private bool isHeaderNameValid(std::String name) {
+            if(name.getLength() == 0) {
+                return false;
+            }
+            for(int i = 0; i < name.getLength(); i++) {
+                char value = name.charAt(i);
+                if(value <= ' ' || value >= 127) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private char lower(char value) {
+            if(value >= 'A' && value <= 'Z') {
+                return char(int(value) + 32);
+            }
+            return value;
+        }
+    }
+}
