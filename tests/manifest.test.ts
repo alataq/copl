@@ -36,6 +36,90 @@ describe("manifest", () => {
     expect([...manifest.entries.keys()]).toEqual(["app", "tool"]);
     expect(manifest.linkerFlags).toEqual(["-lm"]);
     expect(manifest.cc).toBe("cc");
+    expect(manifest.assets.size).toBe(0);
+  });
+
+  test("loads asset entries", () => {
+    withTempProject(
+      {
+        defaultEntry: "main",
+        entries: { main: "src/main.copl" },
+        assets: {
+          logo: "assets/logo.bin",
+          page: "assets/page.txt",
+        },
+      },
+      (root) => {
+        mkdirSync(join(root, "assets"), { recursive: true });
+        writeFileSync(join(root, "assets/logo.bin"), Buffer.from([0, 1, 2]));
+        writeFileSync(join(root, "assets/page.txt"), "page");
+        const manifest = loadManifest(root);
+        expect([...manifest.assets.keys()]).toEqual(["logo", "page"]);
+        expect(manifest.assets.get("logo")?.absolutePath).toBe(
+          join(root, "assets/logo.bin"),
+        );
+      },
+    );
+  });
+
+  test("rejects missing asset files", () => {
+    withTempProject(
+      {
+        defaultEntry: "main",
+        entries: { main: "src/main.copl" },
+        assets: { logo: "assets/missing.bin" },
+      },
+      (root) => {
+        expect(() => loadManifest(root)).toThrow(/missing file/);
+      },
+    );
+  });
+
+  test("rejects non-file assets", () => {
+    withTempProject(
+      {
+        defaultEntry: "main",
+        entries: { main: "src/main.copl" },
+        assets: { folder: "assets/folder" },
+      },
+      (root) => {
+        mkdirSync(join(root, "assets/folder"), { recursive: true });
+        expect(() => loadManifest(root)).toThrow(/non-file/);
+      },
+    );
+  });
+
+  test("rejects invalid asset maps and names", () => {
+    withTempProject(
+      {
+        defaultEntry: "main",
+        entries: { main: "src/main.copl" },
+        assets: [],
+      },
+      (root) => {
+        expect(() => loadManifest(root)).toThrow(/'assets' must be an object/);
+      },
+    );
+    withTempProject(
+      {
+        defaultEntry: "main",
+        entries: { main: "src/main.copl" },
+        assets: { "": "src/main.copl" },
+      },
+      (root) => {
+        expect(() => loadManifest(root)).toThrow(/non-empty/);
+      },
+    );
+    withTempProject(
+      {
+        defaultEntry: "main",
+        entries: { main: "src/main.copl" },
+        assets: { "bad\0name": "src/main.copl" },
+      },
+      (root) => {
+        expect(() => loadManifest(root)).toThrow(/NUL/);
+      },
+    );
   });
 
   test("selects entrypoints by environment variable", () => {

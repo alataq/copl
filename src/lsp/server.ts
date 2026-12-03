@@ -181,6 +181,7 @@ export class LanguageServer {
           },
         ],
       ]),
+      assets: new Map(),
       defaultWorkers: 1,
       linkerFlags: [],
     };
@@ -355,7 +356,7 @@ export class LanguageServer {
             documentFormattingProvider: true,
             codeActionProvider: true,
           },
-          serverInfo: { name: "coplc", version: "0.1.0" },
+          serverInfo: { name: "coplc", version: "0.2.0" },
         };
       }
       case "initialized":

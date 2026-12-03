@@ -1,8 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { CoplError } from "./diagnostics";
 
 export interface ManifestEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly absolutePath: string;
+}
+
+export interface ManifestAsset {
   readonly name: string;
   readonly path: string;
   readonly absolutePath: string;
@@ -16,6 +22,7 @@ export interface LoadedManifest {
   readonly defaultEntry: string;
   readonly entryEnvVar?: string;
   readonly entries: ReadonlyMap<string, ManifestEntry>;
+  readonly assets: ReadonlyMap<string, ManifestAsset>;
   readonly defaultWorkers: number;
   readonly workersEnvVar?: string;
   readonly linkerFlags: readonly string[];
@@ -58,6 +65,50 @@ function optionalEnvName(
     throw manifestError(manifestPath, `'${field}' must be a valid environment variable name`);
   }
   return name;
+}
+
+function loadAssets(
+  manifestPath: string,
+  root: string,
+  value: unknown,
+): ReadonlyMap<string, ManifestAsset> {
+  if (value === undefined) {
+    return new Map();
+  }
+  if (!isPlainObject(value)) {
+    throw manifestError(manifestPath, "'assets' must be an object of name to path");
+  }
+
+  const assets = new Map<string, ManifestAsset>();
+  for (const [name, rawPath] of Object.entries(value)) {
+    if (name.length === 0) {
+      throw manifestError(manifestPath, "asset names must be non-empty");
+    }
+    if (name.includes("\0")) {
+      throw manifestError(manifestPath, `asset name '${name}' cannot contain NUL`);
+    }
+    const path = requireString(manifestPath, rawPath, `assets.${name}`);
+    const absolutePath = isAbsolute(path)
+      ? resolve(path)
+      : resolve(root, path);
+    let info;
+    try {
+      info = statSync(absolutePath);
+    } catch {
+      throw manifestError(
+        manifestPath,
+        `asset '${name}' points to missing file '${path}'`,
+      );
+    }
+    if (!info.isFile()) {
+      throw manifestError(
+        manifestPath,
+        `asset '${name}' points to a non-file '${path}'`,
+      );
+    }
+    assets.set(name, { name, path, absolutePath });
+  }
+  return assets;
 }
 
 function optionalStringArray(
@@ -152,6 +203,8 @@ export function loadManifest(rootDir: string): LoadedManifest {
     });
   }
 
+  const assets = loadAssets(manifestPath, root, parsed.assets);
+
   if (!entries.has(defaultEntry)) {
     throw manifestError(
       manifestPath,
@@ -192,6 +245,7 @@ export function loadManifest(rootDir: string): LoadedManifest {
     defaultEntry,
     entryEnvVar,
     entries,
+    assets,
     defaultWorkers,
     workersEnvVar,
     linkerFlags,

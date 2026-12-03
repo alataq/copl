@@ -7,12 +7,16 @@ A project root contains `manifest.json`.
 ```json
 {
   "name": "fixture",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "defaultEntry": "app",
   "entryEnvVar": "FIXTURE_ENTRY",
   "entries": {
     "app": "src/app.copl",
     "tool": "src/tool.copl"
+  },
+  "assets": {
+    "logo": "assets/logo.png",
+    "web/index.html": "assets/web/index.html"
   },
   "defaultWorkers": 2,
   "workersEnvVar": "FIXTURE_WORKERS",
@@ -30,6 +34,7 @@ A project root contains `manifest.json`.
 | `defaultEntry` | Entry name used when no environment override is set |
 | `entryEnvVar` | Optional environment variable selecting an entry |
 | `entries` | Map of entry name to source file |
+| `assets` | Optional map of asset name to embedded file path |
 | `defaultWorkers` | Positive default worker count |
 | `workersEnvVar` | Optional environment variable overriding worker count |
 | `linkerFlags` | Extra linker flags |
@@ -42,7 +47,17 @@ manifest.json
 src/        local.* imports
 modules/    project module overrides
 build/      emitted C11 and compiled binaries
+assets/     optional static assets referenced by manifest.assets
 ```
+
+## Assets
+
+`assets` is optional. Keys are case-sensitive UTF-8 asset names and must not
+contain NUL. Values are non-empty paths resolved from the project root. Targets
+must be regular files.
+
+Asset bytes are embedded into generated C and exposed through `copl.assets`.
+See `doc/project/assets.md` and `doc/modules/copl/assets.md`.
 
 ## Entry selection
 

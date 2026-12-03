@@ -69,7 +69,8 @@ and `--json` output.
 ## `build`
 
 Generates C11, writes it under the build directory, invokes the configured C
-compiler with `-std=c11 -pthread`, and links manifest/`clink`/CLI flags.
+compiler with `-std=c11 -pthread`, and links manifest/`clink`/CLI flags. Manifest
+`assets` are embedded into the generated translation unit.
 
 ## `emit-c`
 

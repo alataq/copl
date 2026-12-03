@@ -1,0 +1,88 @@
+import copl.string;
+import copl.vector;
+
+namespace std {
+    private extern class AssetNative {
+        public extern static int copl_asset_count();
+        public extern static char[] copl_asset_name_at(int index);
+        public extern static int copl_asset_size_at(int index);
+        public extern static int copl_asset_find(char[] name, int length);
+        public extern static byte[] copl_asset_bytes_at(int index);
+    }
+
+    public class Asset {
+        private int index;
+        public std::String name;
+        public int size;
+
+        internal Asset(int index, std::String name, int size) {
+            self.index = index;
+            self.name = name;
+            self.size = size;
+        }
+
+        public byte[] bytes() {
+            return AssetNative.copl_asset_bytes_at(self.index);
+        }
+
+        public std::String text() {
+            byte[] data = self.bytes();
+            if(data.len == 0) {
+                return new std::String();
+            }
+            char[data.len] chars = [...0];
+            for(int i = 0; i < data.len; i++) {
+                chars[i] = char(data[i]);
+            }
+            return new std::String(chars);
+        }
+
+        public bool isEmpty() {
+            return self.size == 0;
+        }
+    }
+
+    public class Assets {
+        public static int count() {
+            return AssetNative.copl_asset_count();
+        }
+
+        public static std::Vector<std::String> names() {
+            std::Vector<std::String> result = new std::Vector<std::String>();
+            int total = Assets.count();
+            for(int i = 0; i < total; i++) {
+                char[] name = AssetNative.copl_asset_name_at(i);
+                result.add(new std::String(name));
+            }
+            return result;
+        }
+
+        public static Asset? get(std::String name) {
+            int index = AssetNative.copl_asset_find(name.toArray(), name.getLength());
+            return Assets.at(index);
+        }
+
+        public static Asset? get(char[] name) {
+            Asset? asset = Assets.get(new std::String(name));
+            return asset;
+        }
+
+        public static Asset? at(int index) {
+            int total = Assets.count();
+            if(index < 0 || index >= total) {
+                return null;
+            }
+            char[] name = AssetNative.copl_asset_name_at(index);
+            Asset asset = new Asset(index, new std::String(name), AssetNative.copl_asset_size_at(index));
+            return asset;
+        }
+
+        public static bool contains(std::String name) {
+            return AssetNative.copl_asset_find(name.toArray(), name.getLength()) >= 0;
+        }
+
+        public static bool contains(char[] name) {
+            return Assets.contains(new std::String(name));
+        }
+    }
+}

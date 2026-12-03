@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type * as ast from "../ast";
 import { CoplError } from "../diagnostics";
 import type { ResolvedProject } from "../resolver";
@@ -105,6 +106,20 @@ function cString(value: string): string {
     }
   }
   return result + '"';
+}
+
+function cByteArray(name: string, bytes: Uint8Array): string {
+  if (bytes.length === 0) {
+    return `static const unsigned char ${name}[] = { 0 };`;
+  }
+  const lines: string[] = [];
+  for (let index = 0; index < bytes.length; index += 16) {
+    const chunk = [...bytes.slice(index, index + 16)]
+      .map((byte) => `0x${byte.toString(16).padStart(2, "0")}`)
+      .join(", ");
+    lines.push(`    ${chunk},`);
+  }
+  return `static const unsigned char ${name}[] = {\n${lines.join("\n")}\n};`;
 }
 
 function charLiteral(value: string): string {
@@ -231,6 +246,8 @@ export class CGenerator {
     for (const instance of this.queue) {
       this.emitStaticGlobals(instance);
     }
+
+    this.emitAssets();
 
     let functionIndex = 0;
     while (functionIndex < this.queue.length) {
@@ -903,6 +920,108 @@ export class CGenerator {
         `${this.cType(field.type, instance)} ${name};`,
       );
     }
+  }
+
+  private emitAssets(): void {
+    const assets = [...this.project.manifest.assets.values()].sort((left, right) => {
+      if (left.name < right.name) {
+        return -1;
+      }
+      if (left.name > right.name) {
+        return 1;
+      }
+      return 0;
+    });
+
+    this.globals.push(`typedef struct {
+    const char* name;
+    size_t name_length;
+    const unsigned char* data;
+    size_t size;
+} copl_embedded_asset;`);
+
+    const descriptors: string[] = [];
+    for (let index = 0; index < assets.length; index += 1) {
+      const asset = assets[index]!;
+      let data: Uint8Array;
+      try {
+        data = readFileSync(asset.absolutePath);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new CoplError(
+          `cannot read asset '${asset.name}' at '${asset.path}': ${detail}`,
+          undefined,
+          "asset",
+        );
+      }
+      const dataName = `copl_embedded_asset_data_${index}`;
+      const nameName = `copl_embedded_asset_name_${index}`;
+      const nameBytes = Buffer.from(asset.name, "utf8");
+      this.globals.push(cByteArray(dataName, data));
+      this.globals.push(cByteArray(nameName, new Uint8Array([...nameBytes, 0])));
+      descriptors.push(
+        `    { (const char*)${nameName}, ${nameBytes.length}, ${dataName}, ${data.length} },`,
+      );
+    }
+
+    this.globals.push(
+      `static const size_t copl_embedded_asset_count_value = ${assets.length};`,
+    );
+    this.globals.push(
+      `static const copl_embedded_asset copl_embedded_assets[] = {\n${descriptors.length > 0 ? descriptors.join("\n") : "    { NULL, 0, NULL, 0 },"}\n};`,
+    );
+
+    this.prototypes.push(
+      "static int64_t copl_asset_count(void);",
+      "static copl_array copl_asset_name_at(int64_t index);",
+      "static int64_t copl_asset_size_at(int64_t index);",
+      "static int64_t copl_asset_find(const char* name, int64_t length);",
+      "static copl_array copl_asset_bytes_at(int64_t index);",
+    );
+
+    this.functions.push(`static int64_t copl_asset_count(void) {
+    return (int64_t)copl_embedded_asset_count_value;
+}
+
+static copl_array copl_asset_name_at(int64_t index) {
+    if(index < 0 || (size_t)index >= copl_embedded_asset_count_value) {
+        return copl_array_empty(1);
+    }
+    return copl_string_from_cstr(copl_embedded_assets[index].name);
+}
+
+static int64_t copl_asset_size_at(int64_t index) {
+    if(index < 0 || (size_t)index >= copl_embedded_asset_count_value) {
+        return -1;
+    }
+    return (int64_t)copl_embedded_assets[index].size;
+}
+
+static int64_t copl_asset_find(const char* name, int64_t length) {
+    if(length < 0 || (name == NULL && length > 0)) {
+        return -1;
+    }
+    for(size_t index = 0; index < copl_embedded_asset_count_value; index += 1) {
+        const copl_embedded_asset* asset = &copl_embedded_assets[index];
+        if(asset->name_length == (size_t)length
+            && (length == 0 || memcmp(asset->name, name, (size_t)length) == 0)) {
+            return (int64_t)index;
+        }
+    }
+    return -1;
+}
+
+static copl_array copl_asset_bytes_at(int64_t index) {
+    if(index < 0 || (size_t)index >= copl_embedded_asset_count_value) {
+        return copl_array_empty(1);
+    }
+    const copl_embedded_asset* asset = &copl_embedded_assets[index];
+    copl_array result = copl_array_alloc_with(asset->size, 1, &copl_desc_primitive_array);
+    if(asset->size > 0) {
+        memcpy(result.data, asset->data, asset->size);
+    }
+    return result;
+}`);
   }
 
   private emitFunctions(instance: Instance): void {

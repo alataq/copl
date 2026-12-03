@@ -15,9 +15,10 @@ Generated code contains:
 5. forward typedefs for generated classes
 6. class structs
 7. static field globals
-8. function prototypes
-9. constructors, methods, copy helpers, static initializers
-10. generated `main`
+8. embedded asset byte arrays and descriptor table
+9. function prototypes
+10. constructors, methods, copy helpers, static initializers, asset helpers
+11. generated `main`
 
 ## Value representation
 
@@ -94,6 +95,23 @@ The generated `main` selects a class from the entry file:
 For a supported entry method, `main` constructs the entry object when the
 method is not static, builds an `int[]` from `argc`/`argv` when needed, calls the
 method, and returns its integer result.
+
+## Embedded assets
+
+Manifest `assets` are read during code generation and emitted as static C byte
+arrays plus a sorted descriptor table. Generated lookup helpers support
+`copl.assets`:
+
+```text
+copl_asset_count()
+copl_asset_name_at(index)
+copl_asset_size_at(index)
+copl_asset_find(name, length)
+copl_asset_bytes_at(index)
+```
+
+Asset bytes are copied into fresh COPL arrays on access. No runtime filesystem
+access is involved.
 
 ## Runtime support
 
