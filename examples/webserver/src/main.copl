@@ -1,0 +1,318 @@
+import copl.assets;
+import copl.io.console;
+import copl.io.file;
+import copl.io.fs;
+import copl.io.path;
+import copl.net.socket;
+import copl.string;
+import copl.vector;
+
+public class WebServer {
+    private std::String root;
+    private int port;
+
+    public WebServer() {
+        std::String configuredRoot = new std::String(env("WEB_ROOT"));
+        if(configuredRoot.getLength() == 0) {
+            self.root = new std::String("www");
+        } else {
+            self.root = configuredRoot;
+        }
+
+        std::String configuredPort = new std::String(env("WEB_PORT"));
+        self.port = 8080;
+        if(configuredPort.getLength() > 0) {
+            int parsed = configuredPort.toInt();
+            if(parsed > 0 && parsed <= 65535) {
+                self.port = parsed;
+            }
+        }
+    }
+
+    public int run(int[] args) {
+        TcpListener? maybeListener = TcpListener.bindAny(self.port, 64);
+        if(maybeListener != null) {
+            TcpListener listener = maybeListener;
+            self.port = listener.getPort();
+            Console.printf("webserver: root=%s\n", self.root.toArray());
+            Console.printf("webserver: http://127.0.0.1:%d\n", self.port);
+            Console.flush();
+            for(;;) {
+                TcpSocket? maybeClient = listener.accept();
+                if(maybeClient != null) {
+                    TcpSocket client = maybeClient;
+                    int fd = client.detach();
+                    &handleConnection(fd, self.root.toArray());
+                }
+            }
+        }
+        Console.println("webserver: failed to bind");
+        return 1;
+    }
+
+    public static int handleConnection(int fd, char[] rootChars) {
+        TcpSocket client = new TcpSocket(fd);
+        std::String root = new std::String(rootChars);
+        WebServer.handle(client, root);
+        client.close();
+        return 0;
+    }
+
+    private static void handle(TcpSocket client, std::String root) {
+        client.setTimeout(5000, 5000);
+        std::String? maybeRequest = WebServer.readRequest(client);
+        if(maybeRequest != null) {
+            std::String request = maybeRequest;
+            std::String line = WebServer.firstLine(request);
+            int firstSpace = WebServer.findChar(line, ' ', 0);
+            int secondSpace = -1;
+            if(firstSpace >= 0) {
+                secondSpace = WebServer.findChar(line, ' ', firstSpace + 1);
+            }
+            if(firstSpace <= 0 || secondSpace < 0) {
+                WebServer.sendError(client, 400, "Bad Request", "errors/400.html", false);
+                return;
+            }
+
+            std::String method = line.substring(0, firstSpace);
+            std::String target = line.substring(firstSpace + 1, secondSpace);
+            bool head = method.equals("HEAD");
+            if(!method.equals("GET") && !head) {
+                WebServer.sendError(client, 405, "Method Not Allowed", "errors/405.html", head);
+                return;
+            }
+
+            if(target.getLength() == 0 || target.charAt(0) != '/') {
+                WebServer.sendError(client, 400, "Bad Request", "errors/400.html", head);
+                return;
+            }
+
+            int query = WebServer.findChar(target, '?', 0);
+            if(query >= 0) {
+                target = target.substring(0, query);
+            }
+            int hash = WebServer.findChar(target, '#', 0);
+            if(hash >= 0) {
+                target = target.substring(0, hash);
+            }
+
+            if(WebServer.hasParentSegment(target)) {
+                WebServer.sendError(client, 403, "Forbidden", "errors/403.html", head);
+                return;
+            }
+
+            std::String relative = WebServer.removeLeadingSlashes(target);
+            if(relative.getLength() == 0) {
+                relative = new std::String("index.html");
+            }
+            std::String filePath = Path.join(root, relative);
+
+            Metadata? maybeInfo = Fs.lstat(filePath);
+            if(maybeInfo != null) {
+                Metadata info = maybeInfo;
+                bool serve = true;
+                if(info.isSymlink()) {
+                    WebServer.sendError(client, 403, "Forbidden", "errors/403.html", head);
+                    serve = false;
+                } else if(info.isDirectory()) {
+                    filePath = Path.join(filePath, new std::String("index.html"));
+                    Metadata? maybeIndex = Fs.lstat(filePath);
+                    if(maybeIndex != null) {
+                        Metadata index = maybeIndex;
+                        if(index.isSymlink() || !index.isFile()) {
+                            WebServer.sendError(client, 403, "Forbidden", "errors/403.html", head);
+                            serve = false;
+                        }
+                    } else {
+                        WebServer.sendError(client, 403, "Forbidden", "errors/403.html", head);
+                        serve = false;
+                    }
+                } else if(!info.isFile()) {
+                    WebServer.sendError(client, 403, "Forbidden", "errors/403.html", head);
+                    serve = false;
+                }
+
+                if(serve) {
+                    FileData? maybeData = Fs.readFile(filePath, 8388608);
+                    if(maybeData != null) {
+                        FileData data = maybeData;
+                        WebServer.sendFile(client, filePath, data, head);
+                    } else {
+                        WebServer.sendError(client, 500, "Internal Server Error", "errors/500.html", head);
+                    }
+                }
+            } else {
+                WebServer.sendError(client, 404, "Not Found", "errors/404.html", head);
+            }
+        }
+    }
+
+    private static void sendFile(TcpSocket client, std::String path, FileData data, bool head) {
+        std::String contentType = WebServer.contentType(path);
+        std::String header = String.format(
+            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+            contentType.toArray(),
+            data.length
+        );
+        client.send(header.toArray());
+        if(!head && data.length > 0) {
+            client.sendBytes(data.data, data.length);
+        }
+    }
+
+    private static void sendError(TcpSocket client, int status, char[] reason, char[] assetName, bool head) {
+        byte[] body = new byte[0];
+        Asset? maybeAsset = Assets.get(new std::String(assetName));
+        if(maybeAsset != null) {
+            Asset asset = maybeAsset;
+            body = asset.bytes();
+        } else {
+            char[] fallback = "<h1>Error</h1>";
+            byte[] data = new byte[fallback.len];
+            for(int i = 0; i < fallback.len; i++) {
+                data[i] = byte(fallback[i]);
+            }
+            body = data;
+        }
+
+        std::String header = String.format(
+            "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+            status,
+            reason,
+            body.len
+        );
+        client.send(header.toArray());
+        if(!head && body.len > 0) {
+            client.sendBytes(body, body.len);
+        }
+    }
+
+    private static std::String? readRequest(TcpSocket client) {
+        std::Vector<char> data = new std::Vector<char>();
+        char[1024] chunk = [...0];
+        while(data.getLength() < 8192) {
+            int count = client.receive(chunk);
+            if(count <= 0) {
+                break;
+            }
+            int limit = count;
+            if(limit > 8192 - data.getLength()) {
+                limit = 8192 - data.getLength();
+            }
+            for(int i = 0; i < limit; i++) {
+                data.add(chunk[i]);
+            }
+            if(WebServer.hasHeaderEnd(data)) {
+                break;
+            }
+        }
+        if(data.getLength() == 0) {
+            return null;
+        }
+        std::String request = new std::String(data.toArray());
+        return request;
+    }
+
+    private static bool hasHeaderEnd(std::Vector<char> data) {
+        int length = data.getLength();
+        if(length < 4) {
+            return false;
+        }
+        return data.get(length - 4) == '\r'
+            && data.get(length - 3) == '\n'
+            && data.get(length - 2) == '\r'
+            && data.get(length - 1) == '\n';
+    }
+
+    private static std::String firstLine(std::String request) {
+        int end = WebServer.findChar(request, '\n', 0);
+        std::String line = request;
+        if(end >= 0) {
+            line = request.substring(0, end);
+        }
+        if(line.getLength() > 0 && line.charAt(line.getLength() - 1) == '\r') {
+            line = line.substring(0, line.getLength() - 1);
+        }
+        return line;
+    }
+
+    private static bool hasParentSegment(std::String value) {
+        int start = 0;
+        for(int i = 0; i <= value.getLength(); i++) {
+            if(i == value.getLength() || value.charAt(i) == '/') {
+                if(i - start == 2 && value.charAt(start) == '.' && value.charAt(start + 1) == '.') {
+                    return true;
+                }
+                start = i + 1;
+            }
+        }
+        return false;
+    }
+
+    private static std::String removeLeadingSlashes(std::String value) {
+        int start = 0;
+        while(start < value.getLength() && value.charAt(start) == '/') {
+            start++;
+        }
+        return value.substring(start, value.getLength());
+    }
+
+    private static int findChar(std::String value, char target, int start) {
+        for(int i = start; i < value.getLength(); i++) {
+            if(value.charAt(i) == target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static std::String lower(std::String value) {
+        std::String result = new std::String();
+        for(int i = 0; i < value.getLength(); i++) {
+            char current = value.charAt(i);
+            if(current >= 'A' && current <= 'Z') {
+                current = char(int(current) + 32);
+            }
+            result = result.concat(current);
+        }
+        return result;
+    }
+
+    private static std::String contentType(std::String path) {
+        std::String extension = WebServer.lower(Path.extension(path));
+        if(extension.equals(".html") || extension.equals(".htm")) {
+            return new std::String("text/html; charset=utf-8");
+        }
+        if(extension.equals(".css")) {
+            return new std::String("text/css; charset=utf-8");
+        }
+        if(extension.equals(".js")) {
+            return new std::String("application/javascript; charset=utf-8");
+        }
+        if(extension.equals(".json")) {
+            return new std::String("application/json; charset=utf-8");
+        }
+        if(extension.equals(".txt")) {
+            return new std::String("text/plain; charset=utf-8");
+        }
+        if(extension.equals(".svg")) {
+            return new std::String("image/svg+xml");
+        }
+        if(extension.equals(".png")) {
+            return new std::String("image/png");
+        }
+        if(extension.equals(".jpg") || extension.equals(".jpeg")) {
+            return new std::String("image/jpeg");
+        }
+        if(extension.equals(".gif")) {
+            return new std::String("image/gif");
+        }
+        if(extension.equals(".ico")) {
+            return new std::String("image/x-icon");
+        }
+        if(extension.equals(".pdf")) {
+            return new std::String("application/pdf");
+        }
+        return new std::String("application/octet-stream");
+    }
+}
