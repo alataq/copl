@@ -31,6 +31,36 @@ describe("C11 code generation", () => {
     expect(generated.linkFlags).toContain("-lm");
   });
 
+  test("requires a main method in the entry file", () => {
+    const root = mkdtempSync(join(tmpdir(), "copl-entry-"));
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(
+        join(root, "manifest.json"),
+        JSON.stringify({
+          defaultEntry: "app",
+          entries: { app: "src/main.copl" },
+        }),
+      );
+      writeFileSync(
+        join(root, "src", "main.copl"),
+        [
+          "namespace app {",
+          "  public class App {",
+          "    public App() { }",
+          "    public int run(int[] args) { return 0; }",
+          "  }",
+          "}",
+        ].join("\n"),
+      );
+      const project = resolveProjectFromRoot(root, { env: {} });
+      const model = analyzeProject(project);
+      expect(() => generateC(project, model)).toThrow(/main method/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   buildTest("builds and runs the fixture executable", () => {
     const { project, model } = loadFixture();
     const outDir = mkdtempSync(join(tmpdir(), "copl-build-"));
@@ -71,7 +101,7 @@ describe("C11 code generation", () => {
           "namespace app {",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      std::Vector<int> values = new std::Vector<int>();",
           "      values.add(10);",
           "      values.add(20);",
@@ -130,7 +160,7 @@ describe("C11 code generation", () => {
           "  }",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Derived d = new Derived();",
           "      Util.base = 5;",
           "      return d.sum() + Util.add(Util.base, 1);",
@@ -173,7 +203,7 @@ describe("C11 code generation", () => {
           "  }",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Box[] boxes = new Box[2];",
           "      boxes[0] = new Box(1);",
           "      boxes[1] = new Box(2);",
@@ -223,7 +253,7 @@ describe("C11 code generation", () => {
           "  }",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Shape shape = new Square(3);",
           "      return shape.area();",
           "    }",
@@ -265,7 +295,7 @@ describe("C11 code generation", () => {
           "  }",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Box[][] grid = [[new Box(1)]];",
           "      Box[][] copied = copy(grid);",
           "      grid[0][0].value = 99;",
@@ -306,7 +336,7 @@ describe("C11 code generation", () => {
           "  public class Main {",
           "    public Main() { }",
           "    public int work(int value) { return value * 2; }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Task<int> task = &work(4);",
           "      while(! &task) { }",
           "      int result = task;",
@@ -354,7 +384,7 @@ describe("C11 code generation", () => {
           "  }",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      int total = 0;",
           "      for(int i = 0; i < 5000; i = i + 1) {",
           "        Box box = new Box(i);",
@@ -403,7 +433,7 @@ describe("C11 code generation", () => {
           "  }",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Probe live = new Probe();",
           "      for(int i = 0; i < 5000; i = i + 1) {",
           "        Probe dead = new Probe();",
@@ -463,7 +493,7 @@ describe("C11 code generation", () => {
           "namespace app {",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      std::String a = new std::String('a');",
           "      std::String b = new std::String(\"bc\");",
           "      std::String c = a.concat('d').concat(\"ef\").concat(b);",
@@ -533,7 +563,7 @@ describe("C11 code generation", () => {
           "namespace app {",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      Console.print('a');",
           "      Console.print(\"bc\");",
           "      std::String text = new std::String(\"de\");",
@@ -606,7 +636,7 @@ describe("C11 code generation", () => {
           "namespace app {",
           "  public class Main {",
           "    public Main() { }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      std::String? blank = Console.readLine();",
           "      if(blank != null) {",
           "        if(blank.getLength() != 0) { return 2; }",
@@ -658,7 +688,7 @@ describe("C11 code generation", () => {
           "      for(int i = 0; i < count; i++) { total = total + va_int(); }",
           "      return total;",
           "    }",
-          "    public int run(int[] args) {",
+          "    public int main(int[] args) {",
           "      return self.sum(3, 10, 20, 30);",
           "    }",
           "  }",
@@ -695,7 +725,7 @@ describe("C11 code generation", () => {
           "enum Code { A = 5, B, C = 2, D }",
           "public class Main {",
           "  public Main() { }",
-          "  public int run(int[] args) {",
+          "  public int main(int[] args) {",
           "    Code code = Code.B;",
           "    if(code == Code.B) {",
           "      return int(Code.A) + int(Code.B) + int(Code.D);",

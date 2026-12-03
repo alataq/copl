@@ -16,7 +16,7 @@ namespace app {
       self.count = 0;
     }
 
-    public int run(int[] args) {
+    public int main(int[] args) {
       Vector<int> v = new Vector<int>();
       for (int i = 0; i < args.len; i = i + 1) {
         v.push(args[i]);

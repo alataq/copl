@@ -85,12 +85,8 @@ Arrays of concrete class references and arrays of arrays are deep-copied.
 
 ## Entry point
 
-The generated `main` selects a class from the entry file:
-
-1. a class with a `main` method
-2. a class named `App` with a `run` method
-3. the first class with a `run` method
-4. the first class in the entry file
+The generated C `main` selects the first class in the entry file that declares
+a `main` method. A program without a `main` method is a build error.
 
 For a supported entry method, `main` constructs the entry object when the
 method is not static, builds an `int[]` from `argc`/`argv` when needed, calls the

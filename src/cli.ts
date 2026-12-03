@@ -373,7 +373,7 @@ function runInit(options: CliOptions): number {
         "public class App {",
         "    public App() { }",
         "",
-        "    public int run(int[] args) {",
+        "    public int main(int[] args) {",
         "        return 0;",
         "    }",
         "}",

@@ -47,7 +47,7 @@ describe("parser", () => {
     expect(constructor.visibility).toBe("public");
 
     const run = app.members.find(
-      (member) => member.kind === "MethodDecl" && member.name === "run",
+      (member) => member.kind === "MethodDecl" && member.name === "main",
     ) as MethodDecl;
     expect(run.visibility).toBe("public");
     expect(run.returnType.kind).toBe("PrimitiveType");

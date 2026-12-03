@@ -28,7 +28,7 @@ describe("semantic checker", () => {
       "math::Figure",
       "math::Shape",
     ]);
-    expect(model.symbols.get("app::App")!.methods.get("run")).toHaveLength(1);
+    expect(model.symbols.get("app::App")!.methods.get("main")).toHaveLength(1);
     expect(model.symbols.get("app::Vector")!.typeParams).toHaveLength(1);
   });
 

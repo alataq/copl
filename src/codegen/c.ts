@@ -1401,21 +1401,13 @@ ${text}`;
         }
       }
     }
-    const chosen =
-      classes.find((symbol) => (symbol.methods.get("main")?.length ?? 0) > 0) ??
-      classes.find(
-        (symbol) =>
-          symbol.name === "App" &&
-          (symbol.methods.get("run")?.length ?? 0) > 0,
-      ) ??
-      classes.find((symbol) => (symbol.methods.get("run")?.length ?? 0) > 0) ??
-      classes[0];
+    const chosen = classes.find(
+      (symbol) => (symbol.methods.get("main")?.length ?? 0) > 0,
+    );
     if (!chosen) {
-      return undefined;
+      this.fail("entry file must declare a class with a main method");
     }
-    const method =
-      chosen.methods.get("main")?.[0] ??
-      chosen.methods.get("run")?.[0];
+    const method = chosen.methods.get("main")![0]!;
     if (chosen.typeParams.length > 0) {
       this.fail(
         `entry class '${chosen.qualifiedName}' cannot be generic`,

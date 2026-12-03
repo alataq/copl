@@ -67,7 +67,7 @@ describe("embedded assets", () => {
         "namespace app {",
         "  public class Main {",
         "    public Main() { }",
-        "    public int run(int[] args) {",
+        "    public int main(int[] args) {",
         "      if(Assets.count() != 0) { return 1; }",
         "      if(Assets.get(new String(\"missing\")) != null) { return 2; }",
         "      if(Assets.at(0) != null) { return 3; }",
@@ -102,7 +102,7 @@ describe("embedded assets", () => {
         "namespace app {",
         "  public class Main {",
         "    public Main() { }",
-        "    public int run(int[] args) {",
+        "    public int main(int[] args) {",
         "      if(Assets.count() != 3) { return 1; }",
         "      Asset? maybeHello = Assets.get(new String(\"hello\"));",
         "      if(maybeHello != null) {",
@@ -166,7 +166,7 @@ describe("embedded assets", () => {
       );
       writeFileSync(
         join(root, "src", "main.copl"),
-        "namespace app { public class Main { public Main() { } public int run(int[] args) { return 0; } } }\n",
+        "namespace app { public class Main { public Main() { } public int main(int[] args) { return 0; } } }\n",
       );
       mkdirSync(join(root, "assets"), { recursive: true });
       writeFileSync(join(root, "assets", "missing.bin"), "present");
