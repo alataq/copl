@@ -1,0 +1,113 @@
+import copl.io.fs_native;
+import copl.io.metadata;
+import copl.io.path;
+import copl.string;
+
+namespace io {
+    public class DirEntry {
+        public std::String name;
+        public std::String path;
+        public FileType type;
+
+        public DirEntry(std::String name, std::String path, FileType type) {
+            self.name = name;
+            self.path = path;
+            self.type = type;
+        }
+
+        public bool isFile() {
+            return self.type == FileType.File;
+        }
+
+        public bool isDirectory() {
+            return self.type == FileType.Directory;
+        }
+
+        public bool isSymlink() {
+            return self.type == FileType.Symlink;
+        }
+
+        public Metadata? metadata() {
+            return Metadata.fromPath(self.path, false);
+        }
+    }
+
+    public class Directory {
+        private int handle;
+        public std::String path;
+
+        private Directory(int handle, std::String path) {
+            self.handle = handle;
+            self.path = path;
+        }
+
+        public static Directory? open(std::String path) {
+            int handle = FsNative.copl_io_fs_opendir(path.toArray(), path.getLength());
+            if(handle == 0) {
+                return null;
+            }
+            Directory directory = new Directory(handle, path);
+            return directory;
+        }
+
+        public static Directory? open(char[] path) {
+            return Directory.open(new std::String(path));
+        }
+
+        public static Directory? createTemp(std::String prefix) {
+            std::String name = prefix;
+            if(name.getLength() == 0) {
+                name = new std::String("copl");
+            }
+            std::String template = Path.join(Path.tempDirectory(), name.concat(".XXXXXX"));
+            int status = FsNative.copl_io_fs_mkdtemp(template.toArray(), template.getLength());
+            if(status != 0) {
+                return null;
+            }
+            char[] generated = FsNative.copl_io_fs_last_temp_path();
+            return Directory.open(new std::String(generated));
+        }
+
+        public static Directory? createTemp(char[] prefix) {
+            return Directory.createTemp(new std::String(prefix));
+        }
+
+        public DirEntry? next() {
+            if(self.handle == 0) {
+                return null;
+            }
+            char[] nameBytes = FsNative.copl_io_fs_readdir(self.handle);
+            if(nameBytes.len == 0) {
+                return null;
+            }
+            std::String name = new std::String(nameBytes);
+            FileType type = Metadata.typeFromValue(FsNative.copl_io_fs_last_dirent_type());
+            DirEntry entry = new DirEntry(name, Path.join(self.path, name), type);
+            if(type == FileType.Other) {
+                Metadata? maybeInfo = entry.metadata();
+                if(maybeInfo != null) {
+                    Metadata info = maybeInfo;
+                    entry.type = info.type;
+                } else {
+                    FsNative.copl_io_fs_clear_error();
+                }
+            }
+            return entry;
+        }
+
+        public bool isOpen() {
+            return self.handle != 0;
+        }
+
+        public void close() {
+            if(self.handle != 0) {
+                FsNative.copl_io_fs_closedir(self.handle);
+                self.handle = 0;
+            }
+        }
+
+        internal __finalize() {
+            self.close();
+        }
+    }
+}

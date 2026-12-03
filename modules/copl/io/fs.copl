@@ -1,0 +1,368 @@
+import copl.io.directory;
+import copl.io.file;
+import copl.io.fs_error;
+import copl.io.fs_native;
+import copl.io.metadata;
+import copl.io.path;
+import copl.string;
+import copl.vector;
+
+namespace io {
+    public class Fs {
+        public static FsError? lastError() {
+            int code = FsNative.copl_io_fs_last_error();
+            if(code == 0) {
+                return null;
+            }
+            FsErrorKind kind = Fs.kindFromValue(FsNative.copl_io_fs_last_error_kind());
+            std::String message = new std::String(FsNative.copl_io_fs_last_error_message());
+            FsError error = new FsError(kind, code, message);
+            return error;
+        }
+
+        public static FsErrorKind kindFromValue(int value) {
+            if(value == int(FsErrorKind.NotFound)) {
+                return FsErrorKind.NotFound;
+            }
+            if(value == int(FsErrorKind.PermissionDenied)) {
+                return FsErrorKind.PermissionDenied;
+            }
+            if(value == int(FsErrorKind.AlreadyExists)) {
+                return FsErrorKind.AlreadyExists;
+            }
+            if(value == int(FsErrorKind.NotDirectory)) {
+                return FsErrorKind.NotDirectory;
+            }
+            if(value == int(FsErrorKind.IsDirectory)) {
+                return FsErrorKind.IsDirectory;
+            }
+            if(value == int(FsErrorKind.NotEmpty)) {
+                return FsErrorKind.NotEmpty;
+            }
+            if(value == int(FsErrorKind.Busy)) {
+                return FsErrorKind.Busy;
+            }
+            if(value == int(FsErrorKind.ReadOnly)) {
+                return FsErrorKind.ReadOnly;
+            }
+            if(value == int(FsErrorKind.NoSpace)) {
+                return FsErrorKind.NoSpace;
+            }
+            if(value == int(FsErrorKind.FileTooLarge)) {
+                return FsErrorKind.FileTooLarge;
+            }
+            if(value == int(FsErrorKind.TooManyOpenFiles)) {
+                return FsErrorKind.TooManyOpenFiles;
+            }
+            if(value == int(FsErrorKind.SymlinkLoop)) {
+                return FsErrorKind.SymlinkLoop;
+            }
+            if(value == int(FsErrorKind.NameTooLong)) {
+                return FsErrorKind.NameTooLong;
+            }
+            if(value == int(FsErrorKind.CrossDevice)) {
+                return FsErrorKind.CrossDevice;
+            }
+            if(value == int(FsErrorKind.Unsupported)) {
+                return FsErrorKind.Unsupported;
+            }
+            if(value == int(FsErrorKind.Closed)) {
+                return FsErrorKind.Closed;
+            }
+            if(value == int(FsErrorKind.InvalidPath)) {
+                return FsErrorKind.InvalidPath;
+            }
+            if(value == int(FsErrorKind.Io)) {
+                return FsErrorKind.Io;
+            }
+            return FsErrorKind.None;
+        }
+
+        public static bool changeDir(std::String path) {
+            return FsNative.copl_io_fs_chdir(path.toArray(), path.getLength()) == 0;
+        }
+
+        public static bool changeDir(char[] path) {
+            return Fs.changeDir(new std::String(path));
+        }
+
+        public static bool exists(std::String path) {
+            Metadata? info = Metadata.fromPath(path, true);
+            return info != null;
+        }
+
+        public static bool exists(char[] path) {
+            return Fs.exists(new std::String(path));
+        }
+
+        public static Metadata? stat(std::String path) {
+            return Metadata.fromPath(path, true);
+        }
+
+        public static Metadata? stat(char[] path) {
+            Metadata? info = Metadata.fromPath(new std::String(path), true);
+            return info;
+        }
+
+        public static Metadata? lstat(std::String path) {
+            return Metadata.fromPath(path, false);
+        }
+
+        public static Metadata? lstat(char[] path) {
+            Metadata? info = Metadata.fromPath(new std::String(path), false);
+            return info;
+        }
+
+        public static bool createDir(std::String path) {
+            return FsNative.copl_io_fs_mkdir(path.toArray(), path.getLength(), 511) == 0;
+        }
+
+        public static bool createDir(char[] path) {
+            return Fs.createDir(new std::String(path));
+        }
+
+        public static bool createDirAll(std::String path) {
+            std::String value = Path.normalize(path);
+            if(value.equals(".") || value.equals("/")) {
+                return true;
+            }
+
+            Metadata? existing = Metadata.fromPath(value, true);
+            if(existing != null) {
+                Metadata info = existing;
+                return info.isDirectory();
+            }
+
+            std::String current = new std::String();
+            if(Path.isAbsolute(value)) {
+                current = new std::String("/");
+            }
+            int index = 0;
+            while(index < value.getLength()) {
+                while(index < value.getLength() && value.charAt(index) == '/') {
+                    index++;
+                }
+                if(index >= value.getLength()) {
+                    break;
+                }
+                int end = index;
+                while(end < value.getLength() && value.charAt(end) != '/') {
+                    end++;
+                }
+                std::String segment = value.substring(index, end);
+                current = Path.join(current, segment);
+                if(!Fs.createDir(current)) {
+                    Metadata? maybeInfo = Metadata.fromPath(current, true);
+                    if(maybeInfo != null) {
+                        Metadata info = maybeInfo;
+                        if(!info.isDirectory()) {
+                            return false;
+                        }
+                    } else {
+                        return false;
+                    }
+                }
+                index = end;
+            }
+            return true;
+        }
+
+        public static bool createDirAll(char[] path) {
+            return Fs.createDirAll(new std::String(path));
+        }
+
+        public static bool removeFile(std::String path) {
+            return FsNative.copl_io_fs_unlink(path.toArray(), path.getLength()) == 0;
+        }
+
+        public static bool removeFile(char[] path) {
+            return Fs.removeFile(new std::String(path));
+        }
+
+        public static bool removeDir(std::String path) {
+            return FsNative.copl_io_fs_rmdir(path.toArray(), path.getLength()) == 0;
+        }
+
+        public static bool removeDir(char[] path) {
+            return Fs.removeDir(new std::String(path));
+        }
+
+        public static bool removeDirAll(std::String path) {
+            Metadata? maybeInfo = Metadata.fromPath(path, false);
+            if(maybeInfo != null) {
+                Metadata info = maybeInfo;
+                if(!info.isDirectory()) {
+                    return Fs.removeFile(path);
+                }
+
+                Directory? maybeDirectory = Directory.open(path);
+                if(maybeDirectory != null) {
+                    Directory directory = maybeDirectory;
+                    for(;;) {
+                        DirEntry? maybeEntry = directory.next();
+                        if(maybeEntry != null) {
+                            DirEntry entry = maybeEntry;
+                            if(entry.isDirectory()) {
+                                if(!Fs.removeDirAll(entry.path)) {
+                                    directory.close();
+                                    return false;
+                                }
+                            } else {
+                                if(!Fs.removeFile(entry.path)) {
+                                    directory.close();
+                                    return false;
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    directory.close();
+                    return Fs.removeDir(path);
+                }
+            }
+            return false;
+        }
+
+        public static bool removeDirAll(char[] path) {
+            return Fs.removeDirAll(new std::String(path));
+        }
+
+        public static bool rename(std::String from, std::String to) {
+            return FsNative.copl_io_fs_rename(
+                from.toArray(),
+                from.getLength(),
+                to.toArray(),
+                to.getLength()
+            ) == 0;
+        }
+
+        public static bool rename(char[] from, char[] to) {
+            return Fs.rename(new std::String(from), new std::String(to));
+        }
+
+        public static bool copyFile(std::String from, std::String to) {
+            File? maybeSource = File.openRead(from);
+            if(maybeSource != null) {
+                File source = maybeSource;
+                File? maybeDestination = File.create(to);
+                if(maybeDestination != null) {
+                    File destination = maybeDestination;
+                    byte[8192] buffer = [...0];
+                    for(;;) {
+                        int count = source.read(buffer, buffer.len);
+                        if(count < 0) {
+                            source.close();
+                            destination.close();
+                            return false;
+                        }
+                        if(count == 0) {
+                            break;
+                        }
+                        if(!destination.writeAll(buffer, count)) {
+                            source.close();
+                            destination.close();
+                            return false;
+                        }
+                    }
+                    source.close();
+                    destination.close();
+                    return true;
+                }
+                source.close();
+            }
+            return false;
+        }
+
+        public static bool copyFile(char[] from, char[] to) {
+            return Fs.copyFile(new std::String(from), new std::String(to));
+        }
+
+        public static FileData? readFile(std::String path, int maxBytes) {
+            File? maybeFile = File.openRead(path);
+            if(maybeFile != null) {
+                File file = maybeFile;
+                FileData? data = file.readAll(maxBytes);
+                file.close();
+                if(data != null) {
+                    FileData result = data;
+                    return result;
+                }
+            }
+            return null;
+        }
+
+        public static std::String? readFileText(std::String path, int maxBytes) {
+            File? maybeFile = File.openRead(path);
+            if(maybeFile != null) {
+                File file = maybeFile;
+                std::String? text = file.readText(maxBytes);
+                file.close();
+                if(text != null) {
+                    std::String result = text;
+                    return result;
+                }
+            }
+            return null;
+        }
+
+        public static bool writeFile(std::String path, byte[] data, int length) {
+            File? maybeFile = File.openWrite(path);
+            if(maybeFile != null) {
+                File file = maybeFile;
+                bool written = file.writeAll(data, length);
+                file.close();
+                return written;
+            }
+            return false;
+        }
+
+        public static bool writeFileText(std::String path, std::String text) {
+            return Fs.writeFileText(path, text.toArray());
+        }
+
+        public static bool writeFileText(std::String path, char[] text) {
+            byte[] data = new byte[text.len];
+            for(int i = 0; i < text.len; i++) {
+                data[i] = byte(text[i]);
+            }
+            return Fs.writeFile(path, data, data.len);
+        }
+
+        public static std::Vector<DirEntry>? readDir(std::String path) {
+            Directory? maybeDirectory = Directory.open(path);
+            if(maybeDirectory != null) {
+                Directory directory = maybeDirectory;
+                std::Vector<DirEntry> entries = new std::Vector<DirEntry>();
+                for(;;) {
+                    DirEntry? maybeEntry = directory.next();
+                    if(maybeEntry != null) {
+                        DirEntry entry = maybeEntry;
+                        entries.add(entry);
+                    } else {
+                        break;
+                    }
+                }
+                FsError? maybeError = Fs.lastError();
+                directory.close();
+                if(maybeError == null) {
+                    return entries;
+                }
+            }
+            return null;
+        }
+
+        public static std::Vector<DirEntry>? readDir(char[] path) {
+            std::Vector<DirEntry>? entries = Fs.readDir(new std::String(path));
+            return entries;
+        }
+
+        public static File? createTempFile(std::String prefix) {
+            return File.createTemp(prefix);
+        }
+
+        public static Directory? createTempDir(std::String prefix) {
+            return Directory.createTemp(prefix);
+        }
+    }
+}

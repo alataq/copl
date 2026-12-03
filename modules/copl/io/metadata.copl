@@ -1,0 +1,91 @@
+import copl.io.fs_native;
+import copl.string;
+
+namespace io {
+    public enum FileType {
+        File,
+        Directory,
+        Symlink,
+        Other
+    }
+
+    public class Metadata {
+        public FileType type;
+        public int size;
+        public int mode;
+        public int uid;
+        public int gid;
+        public int modifiedSeconds;
+        public int modifiedNanoseconds;
+
+        public Metadata() {
+            self.type = FileType.Other;
+            self.size = 0;
+            self.mode = 0;
+            self.uid = 0;
+            self.gid = 0;
+            self.modifiedSeconds = 0;
+            self.modifiedNanoseconds = 0;
+        }
+
+        public static Metadata? fromPath(std::String path, bool follow) {
+            int status = FsNative.copl_io_fs_stat(
+                path.toArray(),
+                path.getLength(),
+                follow ? 1 : 0
+            );
+            if(status != 0) {
+                return null;
+            }
+            return Metadata.fromSnapshot();
+        }
+
+        public static Metadata? fromPath(char[] path, bool follow) {
+            return Metadata.fromPath(new std::String(path), follow);
+        }
+
+        public static Metadata? fromFd(int fd) {
+            if(FsNative.copl_io_fs_fstat(fd) != 0) {
+                return null;
+            }
+            return Metadata.fromSnapshot();
+        }
+
+        public static FileType typeFromValue(int value) {
+            if(value == int(FileType.File)) {
+                return FileType.File;
+            }
+            if(value == int(FileType.Directory)) {
+                return FileType.Directory;
+            }
+            if(value == int(FileType.Symlink)) {
+                return FileType.Symlink;
+            }
+            return FileType.Other;
+        }
+
+        private static Metadata fromSnapshot() {
+            Metadata info = new Metadata();
+            info.type = Metadata.typeFromValue(FsNative.copl_io_fs_last_stat_type());
+            info.size = FsNative.copl_io_fs_last_stat_size();
+            info.mode = FsNative.copl_io_fs_last_stat_mode();
+            info.uid = FsNative.copl_io_fs_last_stat_uid();
+            info.gid = FsNative.copl_io_fs_last_stat_gid();
+            info.modifiedSeconds = FsNative.copl_io_fs_last_stat_modified_seconds();
+            info.modifiedNanoseconds = FsNative.copl_io_fs_last_stat_modified_nanoseconds();
+            return info;
+        }
+
+        public bool isFile() {
+            return self.type == FileType.File;
+        }
+
+        public bool isDirectory() {
+            return self.type == FileType.Directory;
+        }
+
+        public bool isSymlink() {
+            return self.type == FileType.Symlink;
+        }
+    }
+}

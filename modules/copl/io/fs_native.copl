@@ -1,0 +1,693 @@
+cinclude "errno.h";
+cinclude "fcntl.h";
+cinclude "unistd.h";
+cinclude "sys/stat.h";
+cinclude "sys/types.h";
+cinclude "dirent.h";
+cinclude "stdlib.h";
+cinclude "string.h";
+cinclude "stdio.h";
+cinclude "stdint.h";
+cinclude "pwd.h";
+
+cinline {
+    #define COPL_FS_ERROR_NONE 0
+    #define COPL_FS_ERROR_INVALID_PATH 1
+    #define COPL_FS_ERROR_NOT_FOUND 2
+    #define COPL_FS_ERROR_PERMISSION_DENIED 3
+    #define COPL_FS_ERROR_ALREADY_EXISTS 4
+    #define COPL_FS_ERROR_NOT_DIRECTORY 5
+    #define COPL_FS_ERROR_IS_DIRECTORY 6
+    #define COPL_FS_ERROR_NOT_EMPTY 7
+    #define COPL_FS_ERROR_BUSY 8
+    #define COPL_FS_ERROR_READ_ONLY 9
+    #define COPL_FS_ERROR_NO_SPACE 10
+    #define COPL_FS_ERROR_FILE_TOO_LARGE 11
+    #define COPL_FS_ERROR_TOO_MANY_OPEN_FILES 12
+    #define COPL_FS_ERROR_SYMLINK_LOOP 13
+    #define COPL_FS_ERROR_NAME_TOO_LONG 14
+    #define COPL_FS_ERROR_CROSS_DEVICE 15
+    #define COPL_FS_ERROR_UNSUPPORTED 16
+    #define COPL_FS_ERROR_CLOSED 17
+    #define COPL_FS_ERROR_IO 18
+
+    typedef struct {
+        int64_t valid;
+        int64_t type;
+        int64_t size;
+        int64_t mode;
+        int64_t uid;
+        int64_t gid;
+        int64_t modified_seconds;
+        int64_t modified_nanoseconds;
+    } copl_io_fs_stat_snapshot;
+
+    static _Thread_local int copl_io_fs_error_code = 0;
+    static _Thread_local int64_t copl_io_fs_last_dirent_type_value = 3;
+    static _Thread_local copl_io_fs_stat_snapshot copl_io_fs_last_stat_value;
+    static _Thread_local char copl_io_fs_temp_path_value[4096];
+
+    static void copl_io_fs_clear_error(void) {
+        copl_io_fs_error_code = 0;
+    }
+
+    static void copl_io_fs_set_errno(void) {
+        copl_io_fs_error_code = errno;
+    }
+
+    static void copl_io_fs_set_error(int code) {
+        copl_io_fs_error_code = code;
+    }
+
+    static int copl_io_fs_error_kind_for(int code) {
+        if(code == 0) {
+            return COPL_FS_ERROR_NONE;
+        }
+        if(code == EBADF) {
+            return COPL_FS_ERROR_CLOSED;
+        }
+        if(code == ENOENT) {
+            return COPL_FS_ERROR_NOT_FOUND;
+        }
+        if(code == EACCES || code == EPERM) {
+            return COPL_FS_ERROR_PERMISSION_DENIED;
+        }
+        if(code == EEXIST) {
+            return COPL_FS_ERROR_ALREADY_EXISTS;
+        }
+        if(code == ENOTDIR) {
+            return COPL_FS_ERROR_NOT_DIRECTORY;
+        }
+        if(code == EISDIR) {
+            return COPL_FS_ERROR_IS_DIRECTORY;
+        }
+        if(code == ENOTEMPTY) {
+            return COPL_FS_ERROR_NOT_EMPTY;
+        }
+        if(code == EBUSY) {
+            return COPL_FS_ERROR_BUSY;
+        }
+        if(code == EROFS) {
+            return COPL_FS_ERROR_READ_ONLY;
+        }
+        if(code == ENOSPC) {
+            return COPL_FS_ERROR_NO_SPACE;
+        }
+#ifdef EDQUOT
+        if(code == EDQUOT) {
+            return COPL_FS_ERROR_NO_SPACE;
+        }
+#endif
+        if(code == EFBIG) {
+            return COPL_FS_ERROR_FILE_TOO_LARGE;
+        }
+        if(code == EMFILE || code == ENFILE) {
+            return COPL_FS_ERROR_TOO_MANY_OPEN_FILES;
+        }
+        if(code == ELOOP) {
+            return COPL_FS_ERROR_SYMLINK_LOOP;
+        }
+        if(code == ENAMETOOLONG) {
+            return COPL_FS_ERROR_NAME_TOO_LONG;
+        }
+        if(code == EXDEV) {
+            return COPL_FS_ERROR_CROSS_DEVICE;
+        }
+#ifdef ENOTSUP
+        if(code == ENOTSUP) {
+            return COPL_FS_ERROR_UNSUPPORTED;
+        }
+#endif
+#ifdef EOPNOTSUPP
+        if(code == EOPNOTSUPP) {
+            return COPL_FS_ERROR_UNSUPPORTED;
+        }
+#endif
+        return COPL_FS_ERROR_IO;
+    }
+
+    static int64_t copl_io_fs_last_error(void) {
+        return (int64_t)copl_io_fs_error_code;
+    }
+
+    static int64_t copl_io_fs_last_error_kind(void) {
+        return (int64_t)copl_io_fs_error_kind_for(copl_io_fs_error_code);
+    }
+
+    static copl_array copl_io_fs_last_error_message(void) {
+        if(copl_io_fs_error_code == 0) {
+            return copl_string_from_cstr("");
+        }
+        const char* message = strerror(copl_io_fs_error_code);
+        if(message == NULL) {
+            message = "unknown filesystem error";
+        }
+        return copl_string_from_cstr(message);
+    }
+
+    static void copl_io_fs_set_too_large(void) {
+        copl_io_fs_set_error(EFBIG);
+    }
+
+    static void copl_io_fs_set_closed(void) {
+        copl_io_fs_set_error(EBADF);
+    }
+
+    static char* copl_io_fs_path_copy(const char* data, int64_t length) {
+        if(length < 0 || (data == NULL && length > 0)) {
+            copl_io_fs_set_error(EINVAL);
+            return NULL;
+        }
+        if(length > 0 && memchr(data, '\0', (size_t)length) != NULL) {
+            copl_io_fs_set_error(EINVAL);
+            return NULL;
+        }
+
+        char* text = (char*)malloc((size_t)length + 1);
+        if(text == NULL) {
+            copl_io_fs_set_error(ENOMEM);
+            return NULL;
+        }
+        if(length > 0) {
+            memcpy(text, data, (size_t)length);
+        }
+        text[length] = '\0';
+        return text;
+    }
+
+    static int64_t copl_io_fs_open(
+        const char* path,
+        int64_t path_length,
+        int64_t read_mode,
+        int64_t write_mode,
+        int64_t append_mode,
+        int64_t create_mode,
+        int64_t create_new_mode,
+        int64_t truncate_mode,
+        int64_t no_follow_mode
+    ) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return -1;
+        }
+
+        int flags;
+        if(read_mode != 0 && write_mode != 0) {
+            flags = O_RDWR;
+        } else if(write_mode != 0 || append_mode != 0) {
+            flags = O_WRONLY;
+        } else {
+            flags = O_RDONLY;
+        }
+
+        if(append_mode != 0) {
+            flags |= O_APPEND;
+        }
+        if(create_new_mode != 0) {
+            flags |= O_CREAT | O_EXCL;
+        } else if(create_mode != 0) {
+            flags |= O_CREAT;
+        }
+        if(truncate_mode != 0) {
+            flags |= O_TRUNC;
+        }
+#ifdef O_CLOEXEC
+        flags |= O_CLOEXEC;
+#endif
+#ifdef O_NOFOLLOW
+        if(no_follow_mode != 0) {
+            flags |= O_NOFOLLOW;
+        }
+#endif
+
+        int fd;
+        do {
+            fd = open(text, flags, 0666);
+        } while(fd < 0 && errno == EINTR);
+        if(fd < 0) {
+            copl_io_fs_set_errno();
+        }
+        free(text);
+        return (int64_t)fd;
+    }
+
+    static int64_t copl_io_fs_close(int64_t fd) {
+        copl_io_fs_clear_error();
+        if(fd < 0) {
+            copl_io_fs_set_error(EBADF);
+            return -1;
+        }
+        int result;
+        do {
+            result = close((int)fd);
+        } while(result < 0 && errno == EINTR);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_read(int64_t fd, void* data, int64_t offset, int64_t length) {
+        copl_io_fs_clear_error();
+        if(fd < 0 || offset < 0 || length < 0 || (data == NULL && length > 0)) {
+            copl_io_fs_set_error(EINVAL);
+            return -1;
+        }
+        if(length == 0) {
+            return 0;
+        }
+        ssize_t count;
+        do {
+            count = read((int)fd, (char*)data + offset, (size_t)length);
+        } while(count < 0 && errno == EINTR);
+        if(count < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)count;
+    }
+
+    static int64_t copl_io_fs_write(int64_t fd, const void* data, int64_t offset, int64_t length) {
+        copl_io_fs_clear_error();
+        if(fd < 0 || offset < 0 || length < 0 || (data == NULL && length > 0)) {
+            copl_io_fs_set_error(EINVAL);
+            return -1;
+        }
+        if(length == 0) {
+            return 0;
+        }
+        ssize_t count;
+        do {
+            count = write((int)fd, (const char*)data + offset, (size_t)length);
+        } while(count < 0 && errno == EINTR);
+        if(count < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)count;
+    }
+
+    static int64_t copl_io_fs_lseek(int64_t fd, int64_t offset, int64_t whence) {
+        copl_io_fs_clear_error();
+        if(fd < 0) {
+            copl_io_fs_set_error(EBADF);
+            return -1;
+        }
+        off_t result = lseek((int)fd, (off_t)offset, (int)whence);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_fsync(int64_t fd) {
+        copl_io_fs_clear_error();
+        if(fd < 0) {
+            copl_io_fs_set_error(EBADF);
+            return -1;
+        }
+        int result = fsync((int)fd);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_ftruncate(int64_t fd, int64_t length) {
+        copl_io_fs_clear_error();
+        if(fd < 0 || length < 0) {
+            copl_io_fs_set_error(EINVAL);
+            return -1;
+        }
+        int result = ftruncate((int)fd, (off_t)length);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)result;
+    }
+
+    static void copl_io_fs_store_stat(const struct stat* info) {
+        int64_t type = 3;
+        if(S_ISREG(info->st_mode)) {
+            type = 0;
+        } else if(S_ISDIR(info->st_mode)) {
+            type = 1;
+        } else if(S_ISLNK(info->st_mode)) {
+            type = 2;
+        }
+        copl_io_fs_last_stat_value.valid = 1;
+        copl_io_fs_last_stat_value.type = type;
+        copl_io_fs_last_stat_value.size = (int64_t)info->st_size;
+        copl_io_fs_last_stat_value.mode = (int64_t)info->st_mode;
+        copl_io_fs_last_stat_value.uid = (int64_t)info->st_uid;
+        copl_io_fs_last_stat_value.gid = (int64_t)info->st_gid;
+#if defined(__APPLE__)
+        copl_io_fs_last_stat_value.modified_seconds = (int64_t)info->st_mtimespec.tv_sec;
+        copl_io_fs_last_stat_value.modified_nanoseconds = (int64_t)info->st_mtimespec.tv_nsec;
+#else
+        copl_io_fs_last_stat_value.modified_seconds = (int64_t)info->st_mtim.tv_sec;
+        copl_io_fs_last_stat_value.modified_nanoseconds = (int64_t)info->st_mtim.tv_nsec;
+#endif
+    }
+
+    static int64_t copl_io_fs_stat(const char* path, int64_t path_length, int64_t follow) {
+        copl_io_fs_clear_error();
+        copl_io_fs_last_stat_value.valid = 0;
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return -1;
+        }
+        struct stat info;
+        int result = follow != 0 ? stat(text, &info) : lstat(text, &info);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        } else {
+            copl_io_fs_store_stat(&info);
+        }
+        free(text);
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_fstat(int64_t fd) {
+        copl_io_fs_clear_error();
+        copl_io_fs_last_stat_value.valid = 0;
+        if(fd < 0) {
+            copl_io_fs_set_error(EBADF);
+            return -1;
+        }
+        struct stat info;
+        if(fstat((int)fd, &info) < 0) {
+            copl_io_fs_set_errno();
+            return -1;
+        }
+        copl_io_fs_store_stat(&info);
+        return 0;
+    }
+
+    static int64_t copl_io_fs_last_stat_type(void) {
+        return copl_io_fs_last_stat_value.type;
+    }
+
+    static int64_t copl_io_fs_last_stat_size(void) {
+        return copl_io_fs_last_stat_value.size;
+    }
+
+    static int64_t copl_io_fs_last_stat_mode(void) {
+        return copl_io_fs_last_stat_value.mode;
+    }
+
+    static int64_t copl_io_fs_last_stat_uid(void) {
+        return copl_io_fs_last_stat_value.uid;
+    }
+
+    static int64_t copl_io_fs_last_stat_gid(void) {
+        return copl_io_fs_last_stat_value.gid;
+    }
+
+    static int64_t copl_io_fs_last_stat_modified_seconds(void) {
+        return copl_io_fs_last_stat_value.modified_seconds;
+    }
+
+    static int64_t copl_io_fs_last_stat_modified_nanoseconds(void) {
+        return copl_io_fs_last_stat_value.modified_nanoseconds;
+    }
+
+    static int64_t copl_io_fs_mkdir(const char* path, int64_t path_length, int64_t mode) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return -1;
+        }
+        int result = mkdir(text, (mode_t)mode);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        free(text);
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_unlink(const char* path, int64_t path_length) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return -1;
+        }
+        int result = unlink(text);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        free(text);
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_rmdir(const char* path, int64_t path_length) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return -1;
+        }
+        int result = rmdir(text);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        free(text);
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_rename(const char* from, int64_t from_length, const char* to, int64_t to_length) {
+        copl_io_fs_clear_error();
+        char* from_text = copl_io_fs_path_copy(from, from_length);
+        if(from_text == NULL) {
+            return -1;
+        }
+        char* to_text = copl_io_fs_path_copy(to, to_length);
+        if(to_text == NULL) {
+            free(from_text);
+            return -1;
+        }
+        int result = rename(from_text, to_text);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        free(from_text);
+        free(to_text);
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_chdir(const char* path, int64_t path_length) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return -1;
+        }
+        int result = chdir(text);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        free(text);
+        return (int64_t)result;
+    }
+
+    static copl_array copl_io_fs_getcwd(void) {
+        copl_io_fs_clear_error();
+        char buffer[4096];
+        if(getcwd(buffer, sizeof(buffer)) == NULL) {
+            copl_io_fs_set_errno();
+            return copl_string_from_cstr("");
+        }
+        return copl_string_from_cstr(buffer);
+    }
+
+    static copl_array copl_io_fs_home_directory(void) {
+        copl_io_fs_clear_error();
+        const char* home = getenv("HOME");
+        if(home != NULL && home[0] != '\0') {
+            return copl_string_from_cstr(home);
+        }
+        struct passwd* entry = getpwuid(getuid());
+        if(entry != NULL && entry->pw_dir != NULL) {
+            return copl_string_from_cstr(entry->pw_dir);
+        }
+        copl_io_fs_set_error(ENOENT);
+        return copl_string_from_cstr("");
+    }
+
+    static copl_array copl_io_fs_realpath(const char* path, int64_t path_length) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return copl_string_from_cstr("");
+        }
+        char* resolved = realpath(text, NULL);
+        if(resolved == NULL) {
+            copl_io_fs_set_errno();
+            free(text);
+            return copl_string_from_cstr("");
+        }
+        copl_array result = copl_string_from_cstr(resolved);
+        free(resolved);
+        free(text);
+        return result;
+    }
+
+    static int64_t copl_io_fs_opendir(const char* path, int64_t path_length) {
+        copl_io_fs_clear_error();
+        char* text = copl_io_fs_path_copy(path, path_length);
+        if(text == NULL) {
+            return 0;
+        }
+        DIR* directory = opendir(text);
+        if(directory == NULL) {
+            copl_io_fs_set_errno();
+        }
+        free(text);
+        return (int64_t)(intptr_t)directory;
+    }
+
+    static int64_t copl_io_fs_dirent_type(unsigned char value) {
+#if defined(_DIRENT_HAVE_D_TYPE)
+        if(value == DT_REG) {
+            return 0;
+        }
+        if(value == DT_DIR) {
+            return 1;
+        }
+        if(value == DT_LNK) {
+            return 2;
+        }
+#endif
+        return 3;
+    }
+
+    static copl_array copl_io_fs_readdir(int64_t handle) {
+        copl_io_fs_clear_error();
+        copl_io_fs_last_dirent_type_value = 3;
+        DIR* directory = (DIR*)(intptr_t)handle;
+        if(directory == NULL) {
+            copl_io_fs_set_error(EBADF);
+            return copl_string_from_cstr("");
+        }
+        for(;;) {
+            errno = 0;
+            struct dirent* entry = readdir(directory);
+            if(entry == NULL) {
+                if(errno != 0) {
+                    copl_io_fs_set_errno();
+                }
+                return copl_string_from_cstr("");
+            }
+            if(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+                continue;
+            }
+#if defined(_DIRENT_HAVE_D_TYPE)
+            copl_io_fs_last_dirent_type_value = copl_io_fs_dirent_type(entry->d_type);
+#else
+            copl_io_fs_last_dirent_type_value = 3;
+#endif
+            return copl_string_from_cstr(entry->d_name);
+        }
+    }
+
+    static int64_t copl_io_fs_last_dirent_type(void) {
+        return copl_io_fs_last_dirent_type_value;
+    }
+
+    static int64_t copl_io_fs_closedir(int64_t handle) {
+        copl_io_fs_clear_error();
+        DIR* directory = (DIR*)(intptr_t)handle;
+        if(directory == NULL) {
+            copl_io_fs_set_error(EBADF);
+            return -1;
+        }
+        int result = closedir(directory);
+        if(result < 0) {
+            copl_io_fs_set_errno();
+        }
+        return (int64_t)result;
+    }
+
+    static int64_t copl_io_fs_mkstemp(const char* prefix, int64_t prefix_length) {
+        copl_io_fs_clear_error();
+        copl_io_fs_temp_path_value[0] = '\0';
+        char* text = copl_io_fs_path_copy(prefix, prefix_length);
+        if(text == NULL) {
+            return -1;
+        }
+        int fd = mkstemp(text);
+        if(fd < 0) {
+            copl_io_fs_set_errno();
+            free(text);
+            return -1;
+        }
+        snprintf(copl_io_fs_temp_path_value, sizeof(copl_io_fs_temp_path_value), "%s", text);
+        free(text);
+        return (int64_t)fd;
+    }
+
+    static int64_t copl_io_fs_mkdtemp(const char* prefix, int64_t prefix_length) {
+        copl_io_fs_clear_error();
+        copl_io_fs_temp_path_value[0] = '\0';
+        char* text = copl_io_fs_path_copy(prefix, prefix_length);
+        if(text == NULL) {
+            return -1;
+        }
+        char* result = mkdtemp(text);
+        if(result == NULL) {
+            copl_io_fs_set_errno();
+            free(text);
+            return -1;
+        }
+        snprintf(copl_io_fs_temp_path_value, sizeof(copl_io_fs_temp_path_value), "%s", result);
+        free(text);
+        return 0;
+    }
+
+    static copl_array copl_io_fs_last_temp_path(void) {
+        return copl_string_from_cstr(copl_io_fs_temp_path_value);
+    }
+}
+
+namespace io {
+    private extern class FsNative {
+        public extern static int copl_io_fs_last_error();
+        public extern static int copl_io_fs_last_error_kind();
+        public extern static char[] copl_io_fs_last_error_message();
+        public extern static void copl_io_fs_set_too_large();
+        public extern static void copl_io_fs_set_closed();
+        public extern static void copl_io_fs_clear_error();
+
+        public extern static int copl_io_fs_open(char[] path, int pathLength, int readMode, int writeMode, int appendMode, int createMode, int createNewMode, int truncateMode, int noFollowMode);
+        public extern static int copl_io_fs_close(int fd);
+        public extern static int copl_io_fs_read(int fd, byte[] data, int offset, int length);
+        public extern static int copl_io_fs_write(int fd, byte[] data, int offset, int length);
+        public extern static int copl_io_fs_lseek(int fd, int offset, int whence);
+        public extern static int copl_io_fs_fsync(int fd);
+        public extern static int copl_io_fs_ftruncate(int fd, int length);
+        public extern static int copl_io_fs_fstat(int fd);
+        public extern static int copl_io_fs_stat(char[] path, int pathLength, int follow);
+        public extern static int copl_io_fs_last_stat_type();
+        public extern static int copl_io_fs_last_stat_size();
+        public extern static int copl_io_fs_last_stat_mode();
+        public extern static int copl_io_fs_last_stat_uid();
+        public extern static int copl_io_fs_last_stat_gid();
+        public extern static int copl_io_fs_last_stat_modified_seconds();
+        public extern static int copl_io_fs_last_stat_modified_nanoseconds();
+
+        public extern static int copl_io_fs_mkdir(char[] path, int pathLength, int mode);
+        public extern static int copl_io_fs_unlink(char[] path, int pathLength);
+        public extern static int copl_io_fs_rmdir(char[] path, int pathLength);
+        public extern static int copl_io_fs_rename(char[] from, int fromLength, char[] to, int toLength);
+        public extern static int copl_io_fs_chdir(char[] path, int pathLength);
+        public extern static char[] copl_io_fs_getcwd();
+        public extern static char[] copl_io_fs_home_directory();
+        public extern static char[] copl_io_fs_realpath(char[] path, int pathLength);
+
+        public extern static int copl_io_fs_opendir(char[] path, int pathLength);
+        public extern static char[] copl_io_fs_readdir(int handle);
+        public extern static int copl_io_fs_last_dirent_type();
+        public extern static int copl_io_fs_closedir(int handle);
+
+        public extern static int copl_io_fs_mkstemp(char[] prefix, int prefixLength);
+        public extern static int copl_io_fs_mkdtemp(char[] prefix, int prefixLength);
+        public extern static char[] copl_io_fs_last_temp_path();
+    }
+}

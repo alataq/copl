@@ -1,0 +1,403 @@
+import copl.io.fs_native;
+import copl.io.path;
+import copl.string;
+import copl.vector;
+
+namespace io {
+    public enum SeekOrigin {
+        Start,
+        Current,
+        End
+    }
+
+    public class OpenOptions {
+        public bool read;
+        public bool write;
+        public bool append;
+        public bool create;
+        public bool createNew;
+        public bool truncate;
+        public bool noFollow;
+
+        public OpenOptions() {
+            self.read = false;
+            self.write = false;
+            self.append = false;
+            self.create = false;
+            self.createNew = false;
+            self.truncate = false;
+            self.noFollow = false;
+        }
+
+        public static OpenOptions readOnly() {
+            OpenOptions options = new OpenOptions();
+            options.read = true;
+            return options;
+        }
+
+        public static OpenOptions writeOnly() {
+            OpenOptions options = new OpenOptions();
+            options.write = true;
+            return options;
+        }
+
+        public static OpenOptions readWrite() {
+            OpenOptions options = new OpenOptions();
+            options.read = true;
+            options.write = true;
+            return options;
+        }
+
+        public static OpenOptions appendOnly() {
+            OpenOptions options = new OpenOptions();
+            options.write = true;
+            options.append = true;
+            options.create = true;
+            return options;
+        }
+
+        public static OpenOptions createOnly() {
+            OpenOptions options = new OpenOptions();
+            options.write = true;
+            options.create = true;
+            options.truncate = true;
+            return options;
+        }
+    }
+
+    public class FileData {
+        public byte[] data;
+        public int length;
+
+        public FileData(byte[] data, int length) {
+            self.data = data;
+            self.length = length;
+        }
+    }
+
+    public class File {
+        private int fd;
+        public std::String path;
+
+        private File(int fd, std::String path) {
+            self.fd = fd;
+            self.path = path;
+        }
+
+        public static File? open(std::String path, OpenOptions options) {
+            if(!File.validOptions(options)) {
+                return null;
+            }
+            int fd = FsNative.copl_io_fs_open(
+                path.toArray(),
+                path.getLength(),
+                options.read ? 1 : 0,
+                options.write ? 1 : 0,
+                options.append ? 1 : 0,
+                options.create ? 1 : 0,
+                options.createNew ? 1 : 0,
+                options.truncate ? 1 : 0,
+                options.noFollow ? 1 : 0
+            );
+            if(fd < 0) {
+                return null;
+            }
+            File file = new File(fd, path);
+            return file;
+        }
+
+        public static File? open(char[] path, OpenOptions options) {
+            return File.open(new std::String(path), options);
+        }
+
+        public static File? openRead(std::String path) {
+            OpenOptions options = OpenOptions.readOnly();
+            return File.open(path, options);
+        }
+
+        public static File? openRead(char[] path) {
+            return File.openRead(new std::String(path));
+        }
+
+        public static File? openWrite(std::String path) {
+            OpenOptions options = OpenOptions.createOnly();
+            return File.open(path, options);
+        }
+
+        public static File? openWrite(char[] path) {
+            return File.openWrite(new std::String(path));
+        }
+
+        public static File? openAppend(std::String path) {
+            OpenOptions options = OpenOptions.appendOnly();
+            return File.open(path, options);
+        }
+
+        public static File? openAppend(char[] path) {
+            return File.openAppend(new std::String(path));
+        }
+
+        public static File? create(std::String path) {
+            return File.openWrite(path);
+        }
+
+        public static File? create(char[] path) {
+            return File.create(new std::String(path));
+        }
+
+        public static File? createTemp(std::String prefix) {
+            std::String name = prefix;
+            if(name.getLength() == 0) {
+                name = new std::String("copl");
+            }
+            std::String template = Path.join(Path.tempDirectory(), name.concat(".XXXXXX"));
+            int fd = FsNative.copl_io_fs_mkstemp(template.toArray(), template.getLength());
+            if(fd < 0) {
+                return null;
+            }
+            char[] generated = FsNative.copl_io_fs_last_temp_path();
+            File file = new File(fd, new std::String(generated));
+            return file;
+        }
+
+        public static File? createTemp(char[] prefix) {
+            return File.createTemp(new std::String(prefix));
+        }
+
+        private static bool validOptions(OpenOptions options) {
+            if(!options.read && !options.write && !options.append) {
+                return false;
+            }
+            if(options.createNew && options.truncate) {
+                return false;
+            }
+            if(options.truncate && !options.write && !options.append) {
+                return false;
+            }
+            if((options.create || options.createNew) && !options.write && !options.append) {
+                return false;
+            }
+            return true;
+        }
+
+        public bool isOpen() {
+            return self.fd >= 0;
+        }
+
+        private bool ensureOpen() {
+            if(self.fd < 0) {
+                FsNative.copl_io_fs_set_closed();
+                return false;
+            }
+            return true;
+        }
+
+        public int getFd() {
+            return self.fd;
+        }
+
+        public int read(byte[] buffer, int length) {
+            if(!self.ensureOpen()) {
+                return -1;
+            }
+            return FsNative.copl_io_fs_read(self.fd, buffer, 0, length);
+        }
+
+        public int read(byte[] buffer, int offset, int length) {
+            if(!self.ensureOpen()) {
+                return -1;
+            }
+            return FsNative.copl_io_fs_read(self.fd, buffer, offset, length);
+        }
+
+        public int write(byte[] data, int length) {
+            if(!self.ensureOpen()) {
+                return -1;
+            }
+            return FsNative.copl_io_fs_write(self.fd, data, 0, length);
+        }
+
+        public int write(byte[] data, int offset, int length) {
+            if(!self.ensureOpen()) {
+                return -1;
+            }
+            return FsNative.copl_io_fs_write(self.fd, data, offset, length);
+        }
+
+        public int writeText(std::String text) {
+            return self.writeText(text.toArray());
+        }
+
+        public int writeText(char[] text) {
+            byte[] data = new byte[text.len];
+            for(int i = 0; i < text.len; i++) {
+                data[i] = byte(text[i]);
+            }
+            return self.write(data, data.len);
+        }
+
+        public bool writeAll(byte[] data, int length) {
+            if(length < 0 || length > data.len) {
+                return false;
+            }
+            int written = 0;
+            while(written < length) {
+                int count = self.write(data, written, length - written);
+                if(count <= 0) {
+                    return false;
+                }
+                written = written + count;
+            }
+            return true;
+        }
+
+        public std::String? readLine(int maxBytes) {
+            if(!self.ensureOpen() || maxBytes < 0) {
+                return null;
+            }
+            std::Vector<char> line = new std::Vector<char>();
+            byte[1] current = [...0];
+            for(;;) {
+                int count = self.read(current, 1);
+                if(count < 0) {
+                    return null;
+                }
+                if(count == 0) {
+                    if(line.getLength() == 0) {
+                        return null;
+                    }
+                    break;
+                }
+                char value = char(current[0]);
+                if(value == 10) {
+                    break;
+                }
+                if(value == 13) {
+                    continue;
+                }
+                if(line.getLength() >= maxBytes) {
+                    FsNative.copl_io_fs_set_too_large();
+                    return null;
+                }
+                line.add(value);
+            }
+            std::String result = new std::String(line.toArray());
+            return result;
+        }
+
+        public FileData? readAll(int maxBytes) {
+            if(!self.ensureOpen() || maxBytes < 0) {
+                return null;
+            }
+            std::Vector<byte> body = new std::Vector<byte>();
+            byte[4096] chunk = [...0];
+            for(;;) {
+                if(body.getLength() >= maxBytes) {
+                    int extra = self.read(chunk, 1);
+                    if(extra < 0) {
+                        return null;
+                    }
+                    if(extra > 0) {
+                        FsNative.copl_io_fs_set_too_large();
+                        return null;
+                    }
+                    break;
+                }
+                int remaining = maxBytes - body.getLength();
+                int request = remaining;
+                if(request > chunk.len) {
+                    request = chunk.len;
+                }
+                int count = self.read(chunk, request);
+                if(count < 0) {
+                    return null;
+                }
+                if(count == 0) {
+                    break;
+                }
+                for(int i = 0; i < count; i++) {
+                    body.add(chunk[i]);
+                }
+            }
+            byte[] data = body.toArray();
+            FileData result = new FileData(data, data.len);
+            return result;
+        }
+
+        public std::String? readText(int maxBytes) {
+            FileData? maybeData = self.readAll(maxBytes);
+            if(maybeData != null) {
+                FileData data = maybeData;
+                if(data.length == 0) {
+                    return new std::String();
+                }
+                char[data.length] text = [...0];
+                for(int i = 0; i < data.length; i++) {
+                    text[i] = char(data.data[i]);
+                }
+                std::String result = new std::String(text);
+                return result;
+            }
+            return null;
+        }
+
+        public bool seek(int offset, SeekOrigin origin) {
+            if(!self.ensureOpen()) {
+                return false;
+            }
+            int whence = 0;
+            if(origin == SeekOrigin.Current) {
+                whence = 1;
+            } else if(origin == SeekOrigin.End) {
+                whence = 2;
+            }
+            return FsNative.copl_io_fs_lseek(self.fd, offset, whence) >= 0;
+        }
+
+        public int tell() {
+            if(!self.ensureOpen()) {
+                return -1;
+            }
+            return FsNative.copl_io_fs_lseek(self.fd, 0, 1);
+        }
+
+        public int getSize() {
+            if(!self.ensureOpen()) {
+                return -1;
+            }
+            if(FsNative.copl_io_fs_fstat(self.fd) != 0) {
+                return -1;
+            }
+            return FsNative.copl_io_fs_last_stat_size();
+        }
+
+        public bool setLength(int length) {
+            if(!self.ensureOpen()) {
+                return false;
+            }
+            return FsNative.copl_io_fs_ftruncate(self.fd, length) == 0;
+        }
+
+        public bool flush() {
+            return self.ensureOpen();
+        }
+
+        public bool sync() {
+            if(!self.ensureOpen()) {
+                return false;
+            }
+            return FsNative.copl_io_fs_fsync(self.fd) == 0;
+        }
+
+        public void close() {
+            if(self.fd >= 0) {
+                FsNative.copl_io_fs_close(self.fd);
+                self.fd = -1;
+            }
+        }
+
+        internal __finalize() {
+            self.close();
+        }
+    }
+}

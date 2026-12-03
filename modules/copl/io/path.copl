@@ -1,0 +1,363 @@
+import copl.io.fs_native;
+import copl.string;
+import copl.vector;
+
+namespace io {
+    public class Path {
+        public static std::String separator() {
+            return new std::String("/");
+        }
+
+        public static std::String pathListSeparator() {
+            return new std::String(":");
+        }
+
+        public static bool isAbsolute(std::String path) {
+            return path.getLength() > 0 && path.charAt(0) == '/';
+        }
+
+        public static bool isAbsolute(char[] path) {
+            return Path.isAbsolute(new std::String(path));
+        }
+
+        public static std::String join(std::String left, std::String right) {
+            if(left.getLength() == 0) {
+                return new std::String(right);
+            }
+            if(right.getLength() == 0) {
+                return new std::String(left);
+            }
+            if(Path.isAbsolute(right)) {
+                return new std::String(right);
+            }
+            if(left.charAt(left.getLength() - 1) == '/') {
+                return left.concat(right);
+            }
+            return left.concat("/").concat(right);
+        }
+
+        public static std::String join(char[] left, char[] right) {
+            return Path.join(new std::String(left), new std::String(right));
+        }
+
+        public static std::String baseName(std::String path) {
+            int end = path.getLength();
+            while(end > 1 && path.charAt(end - 1) == '/') {
+                end--;
+            }
+            if(end == 1 && path.charAt(0) == '/') {
+                return new std::String("/");
+            }
+            int start = end;
+            while(start > 0 && path.charAt(start - 1) != '/') {
+                start--;
+            }
+            return path.substring(start, end);
+        }
+
+        public static std::String baseName(char[] path) {
+            return Path.baseName(new std::String(path));
+        }
+
+        public static std::String dirName(std::String path) {
+            int end = path.getLength();
+            while(end > 1 && path.charAt(end - 1) == '/') {
+                end--;
+            }
+            int lastSlash = -1;
+            for(int i = 0; i < end; i++) {
+                if(path.charAt(i) == '/') {
+                    lastSlash = i;
+                }
+            }
+            if(lastSlash < 0) {
+                return new std::String(".");
+            }
+            if(lastSlash == 0) {
+                return new std::String("/");
+            }
+            int dirEnd = lastSlash;
+            while(dirEnd > 1 && path.charAt(dirEnd - 1) == '/') {
+                dirEnd--;
+            }
+            return path.substring(0, dirEnd);
+        }
+
+        public static std::String dirName(char[] path) {
+            return Path.dirName(new std::String(path));
+        }
+
+        public static std::String extension(std::String path) {
+            std::String name = Path.baseName(path);
+            int dot = -1;
+            for(int i = 0; i < name.getLength(); i++) {
+                if(name.charAt(i) == '.') {
+                    dot = i;
+                }
+            }
+            if(dot <= 0) {
+                return new std::String();
+            }
+            return name.substring(dot, name.getLength());
+        }
+
+        public static std::String extension(char[] path) {
+            return Path.extension(new std::String(path));
+        }
+
+        public static std::String stem(std::String path) {
+            std::String name = Path.baseName(path);
+            std::String suffix = Path.extension(path);
+            if(suffix.getLength() == 0) {
+                return name;
+            }
+            return name.substring(0, name.getLength() - suffix.getLength());
+        }
+
+        public static std::String stem(char[] path) {
+            return Path.stem(new std::String(path));
+        }
+
+        public static std::String normalize(std::String path) {
+            if(path.getLength() == 0) {
+                return new std::String(".");
+            }
+
+            bool absolute = path.charAt(0) == '/';
+            std::Vector<std::String> output = new std::Vector<std::String>();
+            int index = 0;
+            while(index < path.getLength()) {
+                while(index < path.getLength() && path.charAt(index) == '/') {
+                    index++;
+                }
+                if(index >= path.getLength()) {
+                    break;
+                }
+                int end = index;
+                while(end < path.getLength() && path.charAt(end) != '/') {
+                    end++;
+                }
+                std::String segment = path.substring(index, end);
+                if(segment.equals(".")) {
+                } else if(segment.equals("..")) {
+                    if(output.getLength() > 0 && !output.get(output.getLength() - 1).equals("..")) {
+                        std::Vector<std::String> reduced = new std::Vector<std::String>();
+                        for(int i = 0; i < output.getLength() - 1; i++) {
+                            reduced.add(output.get(i));
+                        }
+                        output = reduced;
+                    } else if(!absolute) {
+                        output.add(segment);
+                    }
+                } else {
+                    output.add(segment);
+                }
+                index = end;
+            }
+
+            std::String result = new std::String();
+            if(absolute) {
+                result = new std::String("/");
+            }
+            for(int i = 0; i < output.getLength(); i++) {
+                if(i > 0) {
+                    result = result.concat("/");
+                }
+                result = result.concat(output.get(i));
+            }
+            if(result.getLength() == 0) {
+                result = new std::String(".");
+            }
+
+            bool trailing = path.charAt(path.getLength() - 1) == '/';
+            bool finalDot = false;
+            int last = path.getLength();
+            while(last > 0 && path.charAt(last - 1) == '/') {
+                last--;
+            }
+            if(last > 0) {
+                int start = last - 1;
+                while(start > 0 && path.charAt(start - 1) != '/') {
+                    start--;
+                }
+                std::String finalSegment = path.substring(start, last);
+                finalDot = finalSegment.equals(".") || finalSegment.equals("..");
+            }
+            bool addTrailing = trailing || (finalDot && result.charAt(result.getLength() - 1) != '.');
+            if(addTrailing
+                && !result.equals(".")
+                && !result.equals("/")
+                && result.charAt(result.getLength() - 1) != '/') {
+                result = result.concat("/");
+            }
+            return result;
+        }
+
+        public static std::String normalize(char[] path) {
+            return Path.normalize(new std::String(path));
+        }
+
+        public static std::String absolute(std::String path) {
+            if(Path.isAbsolute(path)) {
+                return Path.normalize(path);
+            }
+            return Path.normalize(Path.join(Path.currentDirectory(), path));
+        }
+
+        public static std::String absolute(char[] path) {
+            return Path.absolute(new std::String(path));
+        }
+
+        public static std::String root() {
+            return new std::String("/");
+        }
+
+        public static std::String currentDirectory() {
+            char[] value = FsNative.copl_io_fs_getcwd();
+            if(value.len == 0) {
+                return new std::String(".");
+            }
+            return new std::String(value);
+        }
+
+        public static std::String home() {
+            char[] value = FsNative.copl_io_fs_home_directory();
+            return new std::String(value);
+        }
+
+        public static std::String tempDirectory() {
+            char[] value = env("TMPDIR");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            value = env("TMP");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            value = env("TEMP");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return new std::String("/tmp");
+        }
+
+        public static std::String configHome() {
+            char[] value = env("XDG_CONFIG_HOME");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return Path.join(Path.home(), new std::String(".config"));
+        }
+
+        public static std::Vector<std::String> configDirectories() {
+            char[] value = env("XDG_CONFIG_DIRS");
+            if(value.len > 0) {
+                return Path.splitPathList(value);
+            }
+            std::Vector<std::String> result = new std::Vector<std::String>();
+            result.add(new std::String("/etc/xdg"));
+            return result;
+        }
+
+        public static std::String cacheHome() {
+            char[] value = env("XDG_CACHE_HOME");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return Path.join(Path.home(), new std::String(".cache"));
+        }
+
+        public static std::String dataHome() {
+            char[] value = env("XDG_DATA_HOME");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return Path.join(Path.home(), new std::String(".local/share"));
+        }
+
+        public static std::Vector<std::String> dataDirectories() {
+            char[] value = env("XDG_DATA_DIRS");
+            if(value.len > 0) {
+                return Path.splitPathList(value);
+            }
+            std::Vector<std::String> result = new std::Vector<std::String>();
+            result.add(new std::String("/usr/local/share"));
+            result.add(new std::String("/usr/share"));
+            return result;
+        }
+
+        public static std::String stateHome() {
+            char[] value = env("XDG_STATE_HOME");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return Path.join(Path.home(), new std::String(".local/state"));
+        }
+
+        public static std::String runtimeDirectory() {
+            char[] value = env("XDG_RUNTIME_DIR");
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return Path.tempDirectory();
+        }
+
+        public static std::String desktop() {
+            return Path.userDirectory("XDG_DESKTOP_DIR", "Desktop");
+        }
+
+        public static std::String documents() {
+            return Path.userDirectory("XDG_DOCUMENTS_DIR", "Documents");
+        }
+
+        public static std::String downloads() {
+            return Path.userDirectory("XDG_DOWNLOAD_DIR", "Downloads");
+        }
+
+        public static std::String music() {
+            return Path.userDirectory("XDG_MUSIC_DIR", "Music");
+        }
+
+        public static std::String pictures() {
+            return Path.userDirectory("XDG_PICTURES_DIR", "Pictures");
+        }
+
+        public static std::String videos() {
+            return Path.userDirectory("XDG_VIDEOS_DIR", "Videos");
+        }
+
+        public static std::String templates() {
+            return Path.userDirectory("XDG_TEMPLATES_DIR", "Templates");
+        }
+
+        public static std::String publicShare() {
+            return Path.userDirectory("XDG_PUBLICSHARE_DIR", "Public");
+        }
+
+        private static std::String userDirectory(char[] variable, char[] fallback) {
+            char[] value = env(variable);
+            if(value.len > 0) {
+                return new std::String(value);
+            }
+            return Path.join(Path.home(), new std::String(fallback));
+        }
+
+        private static std::Vector<std::String> splitPathList(char[] value) {
+            std::Vector<std::String> result = new std::Vector<std::String>();
+            int start = 0;
+            for(int i = 0; i <= value.len; i++) {
+                if(i == value.len || value[i] == ':') {
+                    if(i > start) {
+                        std::String part = new std::String();
+                        for(int j = start; j < i; j++) {
+                            part = part.concat(value[j]);
+                        }
+                        result.add(part);
+                    }
+                    start = i + 1;
+                }
+            }
+            return result;
+        }
+    }
+}

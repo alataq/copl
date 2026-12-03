@@ -1,0 +1,37 @@
+import copl.string;
+
+namespace io {
+    public enum FsErrorKind {
+        None,
+        InvalidPath,
+        NotFound,
+        PermissionDenied,
+        AlreadyExists,
+        NotDirectory,
+        IsDirectory,
+        NotEmpty,
+        Busy,
+        ReadOnly,
+        NoSpace,
+        FileTooLarge,
+        TooManyOpenFiles,
+        SymlinkLoop,
+        NameTooLong,
+        CrossDevice,
+        Unsupported,
+        Closed,
+        Io
+    }
+
+    public class FsError {
+        public FsErrorKind kind;
+        public int code;
+        public std::String message;
+
+        public FsError(FsErrorKind kind, int code, std::String message) {
+            self.kind = kind;
+            self.code = code;
+            self.message = message;
+        }
+    }
+}
