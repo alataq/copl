@@ -209,7 +209,7 @@ namespace app {
     public class Main {
         public Main() { }
 
-        public int run(int[] args) {
+        public int main(int[] args) {
             UdpSocket? created = UdpSocket.bind(new String("127.0.0.1"), 0);
             if(created != null) {
                 UdpSocket server = created;
@@ -237,7 +237,7 @@ namespace app {
     public class Main {
         public Main() { }
 
-        public int run(int[] args) {
+        public int main(int[] args) {
             TcpListener? created = TcpListener.bind(new String("127.0.0.1"), 0, 8);
             if(created != null) {
                 TcpListener listener = created;

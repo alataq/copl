@@ -56,7 +56,7 @@ public final class App {
         self.count = 0;
     }
 
-    public int run(int[] args) { ... }
+    public int main(int[] args) { ... }
 }
 ```
 

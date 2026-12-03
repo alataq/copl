@@ -29,7 +29,7 @@ public class WebServer {
         }
     }
 
-    public int run(int[] args) {
+    public int main(int[] args) {
         TcpListener? maybeListener = TcpListener.bindAny(self.port, 64);
         if(maybeListener != null) {
             TcpListener listener = maybeListener;

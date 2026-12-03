@@ -230,7 +230,7 @@ namespace app {
     public class Main {
         public Main() { }
 
-        public int run(int[] args) {
+        public int main(int[] args) {
             Client client = new Client();
             Response? fetched = client.get(new String("http://127.0.0.1:8080/"));
             if(fetched != null) {

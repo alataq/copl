@@ -164,7 +164,7 @@ public class App {
         self.board = new TaskBoard();
     }
 
-    public int run(int[] args) {
+    public int main(int[] args) {
         return self.board.run(args);
     }
 }
