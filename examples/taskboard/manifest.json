@@ -1,6 +1,6 @@
 {
   "name": "taskboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "defaultEntry": "app",
   "entries": {
     "app": "src/main.copl"

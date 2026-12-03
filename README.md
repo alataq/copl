@@ -5,7 +5,7 @@ COPL is a strict object-oriented language that compiles to C11 for Linux.
 This repository contains the bootstrap compiler, standard modules, tests,
 VSCodium integration, examples, and distribution tooling.
 
-Current version: `0.1.0`.
+Current version: `0.2.0`.
 
 > Warning: `v0.x.x` releases are expected to break often. Language rules,
 > generated C, runtime ABI, module APIs, CLI flags, and tooling integration may
@@ -26,6 +26,14 @@ bun run src/cli.ts check tests/fixtures/project
 bun run src/cli.ts build examples/taskboard
 examples/taskboard/build/taskboard
 ```
+
+Two example projects live under `examples/`:
+
+- `taskboard` — interactive console application
+- `webserver` — static HTTP server with task-per-connection handling and
+  embedded error pages
+
+See each example's README for build and run instructions.
 
 ## CLI
 
@@ -65,8 +73,8 @@ make clean
 Outputs:
 
 ```text
-dist/coplc-v0.1.0-linux-x64.tar.gz
-dist/coplc-v0.1.0-linux-arm64.tar.gz
+dist/coplc-v0.2.0-linux-x64.tar.gz
+dist/coplc-v0.2.0-linux-arm64.tar.gz
 ```
 
 Installed layout:
@@ -98,7 +106,7 @@ make install-vscode
 Installed extension ID:
 
 ```text
-local.copl-vscode@0.1.3
+local.copl-vscode@0.2.0
 ```
 
 Open a COPL project folder and edit `.copl` files. The extension launches the
@@ -161,7 +169,17 @@ finalizers.
 ```text
 modules/copl/vector.copl
 modules/copl/string.copl
+modules/copl/assets.copl
 modules/copl/io/console.copl
+modules/copl/io/path.copl
+modules/copl/io/file.copl
+modules/copl/io/directory.copl
+modules/copl/io/metadata.copl
+modules/copl/io/fs.copl
+modules/copl/net/native.copl
+modules/copl/net/socket.copl
+modules/copl/net/url.copl
+modules/copl/net/http.copl
 ```
 
 ## Documentation

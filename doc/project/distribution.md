@@ -29,7 +29,7 @@ make dist VERSION=0.2.0
 ## Distribution layout
 
 ```text
-coplc-v0.1.0-linux-x64/
+coplc-v0.2.0-linux-x64/
   bin/coplc
   share/copl/modules/
     copl/vector.copl
@@ -44,8 +44,8 @@ coplc-v0.1.0-linux-x64/
 Archive:
 
 ```text
-dist/coplc-v0.1.0-linux-x64.tar.gz
-dist/coplc-v0.1.0-linux-x64.tar.gz.sha256
+dist/coplc-v0.2.0-linux-x64.tar.gz
+dist/coplc-v0.2.0-linux-x64.tar.gz.sha256
 ```
 
 ## Installed layout

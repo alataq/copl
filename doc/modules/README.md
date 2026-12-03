@@ -15,7 +15,17 @@ modules/copl/io/console.copl    -> doc/modules/copl/io/console.md
 ## Current module docs
 
 - `copl/string` — `copl/string.md`
+- `copl/assets` — `copl/assets.md`
 - `copl/io/console` — `copl/io/console.md`
+- `copl/io/path` — `copl/io/path.md`
+- `copl/io/file` — `copl/io/file.md`
+- `copl/io/directory` — `copl/io/directory.md`
+- `copl/io/metadata` — `copl/io/metadata.md`
+- `copl/io/fs` — `copl/io/fs.md`
+- `copl/net/native` — `copl/net/native.md`
+- `copl/net/socket` — `copl/net/socket.md`
+- `copl/net/url` — `copl/net/url.md`
+- `copl/net/http` — `copl/net/http.md`
 
 ## Suggested structure
 
