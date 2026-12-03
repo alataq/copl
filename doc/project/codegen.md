@@ -102,11 +102,14 @@ The initial runtime provides:
 - fixed-length array allocation, copy, equality, length, and bounds checks
 - object type IDs for interface dispatch
 - precise mark-and-sweep GC headers, type descriptors, and trace functions
-- generated GC cleanup hooks for classes with `internal void __cleanup()`
-- cleanup hooks run for live and dead managed objects before sweep
+- generated GC hooks for classes with `internal void __cleanup()` and
+  `internal void __finalize()`
+- cleanup hooks run for live objects; finalizers run for dead objects before sweep
 - shadow-stack roots for locals, parameters, `self`, and static fields
 - statement safepoints for collection
 - pthread-backed task spawn, general worker pool, completion probes, joins, and detach
+- joined tasks release their handle and result storage; detached tasks release
+  both when execution finishes
 - string literal and C-string conversion helpers
 - environment lookup and defaults
 - `argc`/`argv` conversion
@@ -127,7 +130,7 @@ back to their COPL source locations.
 
 - Dedicated `&NmethodName` work distribution across N threads is not implemented.
 - GC collection is deferred while any task is active.
-- There are no finalizers or explicit GC control primitives.
+- There are no explicit GC control primitives.
 - Task results are limited to non-GC values.
 - Extern C function declarations are expected from `cinclude` headers.
 - Multiple semantic diagnostics and codegen diagnostics are not aggregated.

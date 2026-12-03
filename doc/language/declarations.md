@@ -170,17 +170,19 @@ runtime, and GC support. They are not a replacement for a module's own private
 helper classes. Use `private` for module implementation details and reserve
 `internal` for runtime integration.
 
-`__cleanup` is the GC finalizer hook. A class may declare:
+`__cleanup` and `__finalize` are the GC runtime hooks. A class may declare:
 
 ```copl
 internal void __cleanup() { ... }
+internal void __finalize() { ... }
 ```
 
-The method must take no parameters and return `void`. The GC calls it for every
-managed object that declares it during each collection, whether the object is
-reachable or about to be swept. This lets live containers such as `Vector`
-compact their internal state.
+Each method must take no parameters and return `void`. The GC calls `__cleanup`
+for reachable managed objects during collection, which lets live containers such
+as `Vector` compact their internal state. It calls `__finalize` once for
+unreachable managed objects before sweeping them.
 
-Cleanup methods should be idempotent and should not depend on finalization
-ordering. They run outside the main GC lock, with recursive collection
-suppressed.
+Cleanup and finalizer methods should be idempotent and should not depend on
+finalization ordering. They run outside the main GC lock, with recursive
+collection suppressed. A cleanup hook can install new references; those
+references are marked before the sweep.

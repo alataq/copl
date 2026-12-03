@@ -174,6 +174,7 @@ export class CGenerator {
   private nextTypeId = 1;
   private readonly interfaceDispatchers = new Map<string, string>();
   private readonly arrayCopyHelpers = new Map<string, string>();
+  private readonly taskJoinHelpers = new Map<string, string>();
   private scopes: Map<string, string>[] = [];
   private entry?: EntryPoint;
   private entryInstance?: Instance;
@@ -706,17 +707,11 @@ export class CGenerator {
       }
     }
     lines.push("}");
-    const cleanup = instance.symbol.methods
-      .get("__cleanup")
-      ?.find(
-        (method) =>
-          method.params.length === 0 &&
-          !method.isVariadic &&
-          isVoid(method.returnType),
-      );
+    const cleanup = this.runtimeHook(instance, "__cleanup");
+    const finalize = this.runtimeHook(instance, "__finalize");
     let cleanupName = "NULL";
     if (cleanup) {
-      cleanupName = `copl_finalize_${instance.cName}`;
+      cleanupName = `copl_cleanup_${instance.cName}`;
       lines.push(
         `void ${this.methodName(instance, cleanup)}(${instance.cName}* self);`,
       );
@@ -724,11 +719,32 @@ export class CGenerator {
         `static void ${cleanupName}(void* object) { ${this.methodName(instance, cleanup)}((${instance.cName}*)object); }`,
       );
     }
+    let finalizeName = "NULL";
+    if (finalize) {
+      finalizeName = `copl_finalize_${instance.cName}`;
+      lines.push(
+        `void ${this.methodName(instance, finalize)}(${instance.cName}* self);`,
+      );
+      lines.push(
+        `static void ${finalizeName}(void* object) { ${this.methodName(instance, finalize)}((${instance.cName}*)object); }`,
+      );
+    }
     lines.push(
-      `static const copl_type_descriptor ${name} = { COPL_TYPE_CLASS, sizeof(${instance.cName}), 0, ${traceName}, ${cleanupName} };`,
+      `static const copl_type_descriptor ${name} = { COPL_TYPE_CLASS, sizeof(${instance.cName}), 0, ${traceName}, ${cleanupName}, ${finalizeName} };`,
     );
     this.gcDescriptors.push(lines.join("\n"));
     return name;
+  }
+
+  private runtimeHook(instance: Instance, name: string): MethodSymbol | undefined {
+    return instance.symbol.methods
+      .get(name)
+      ?.find(
+        (method) =>
+          method.params.length === 0 &&
+          !method.isVariadic &&
+          isVoid(method.returnType),
+      );
   }
 
   private arrayDescriptor(type: SemType): string {
@@ -756,7 +772,7 @@ export class CGenerator {
     }
     lines.push("    }", "}");
     lines.push(
-      `static const copl_type_descriptor ${name} = { COPL_TYPE_ARRAY, 0, sizeof(${elementC}), ${traceName}, NULL };`,
+      `static const copl_type_descriptor ${name} = { COPL_TYPE_ARRAY, 0, sizeof(${elementC}), ${traceName}, NULL, NULL };`,
     );
     this.gcDescriptors.push(lines.join("\n"));
     return `&${name}`;
@@ -1679,9 +1695,30 @@ ${text}`;
 
   private joinTaskValue(handle: string, result: SemType): string {
     if (isVoid(result)) {
-      return `((void)copl_task_join(${handle}))`;
+      return `copl_task_join_discard(${handle})`;
     }
-    return `(*(( ${this.cType(result)}*)copl_task_join(${handle})))`;
+    return `${this.ensureTaskJoinHelper(result)}(${handle})`;
+  }
+
+  private ensureTaskJoinHelper(result: SemType): string {
+    const name = `copl_task_join_${sanitize(typeKey(result))}`;
+    const cached = this.taskJoinHelpers.get(name);
+    if (cached) {
+      return cached;
+    }
+    this.taskJoinHelpers.set(name, name);
+    const resultC = this.cType(result);
+    const signature = `static ${resultC} ${name}(copl_task* task)`;
+    this.prototypes.push(`${signature};`);
+    this.functions.push([
+      `${signature} {`,
+      "    void* raw = copl_task_join(task);",
+      `    ${resultC} value = *(( ${resultC}*)raw);`,
+      "    free(raw);",
+      "    return value;",
+      "}",
+    ].join("\n"));
+    return name;
   }
 
   private emitExprRaw(expr: ast.Expr, hint?: string): string {

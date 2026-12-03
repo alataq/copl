@@ -110,6 +110,7 @@ describe("semantic checker", () => {
       "    private int value;",
       "    public C() { self.value = 0; }",
       "    internal __cleanup() { self.value = 0; }",
+      "    internal __finalize() { self.value = 0; }",
       "  }",
       "}",
     ].join("\n");

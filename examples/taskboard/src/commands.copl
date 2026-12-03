@@ -151,10 +151,10 @@ public class GcProbe {
     public GcProbe() {
     }
 
-    internal void __cleanup() {
+    internal void __finalize() {
         if(!GcProbe.reported) {
             GcProbe.reported = true;
-            Console.println("__cleanup triggered by GC");
+            Console.println("__finalize triggered by GC");
         }
     }
 }

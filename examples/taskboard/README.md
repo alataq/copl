@@ -36,7 +36,7 @@ exit
 - C-style variadic `Stats.sumPriorities`
 - background tasks through `runBackgroundScore`
 - GC stress via the `gc` command
-- GC-triggered `__cleanup` on `GcProbe`
+- GC-triggered `__finalize` on `GcProbe`
 - C interop through `getpid`
 - environment defaults with `$TASKBOARD_DATA`
 

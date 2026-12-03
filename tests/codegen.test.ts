@@ -379,6 +379,57 @@ describe("C11 code generation", () => {
     }
   });
 
+  buildTest("runs cleanup for live objects and finalizers for dead objects", () => {
+    const root = mkdtempSync(join(tmpdir(), "copl-gc-hooks-"));
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(
+        join(root, "manifest.json"),
+        JSON.stringify({
+          defaultEntry: "app",
+          entries: { app: "src/main.copl" },
+        }),
+      );
+      writeFileSync(
+        join(root, "src", "main.copl"),
+        [
+          "namespace app {",
+          "  public class Probe {",
+          "    public static int cleanupCount;",
+          "    public static int finalizeCount;",
+          "    public Probe() { }",
+          "    internal void __cleanup() { Probe.cleanupCount = Probe.cleanupCount + 1; }",
+          "    internal void __finalize() { Probe.finalizeCount = Probe.finalizeCount + 1; }",
+          "  }",
+          "  public class Main {",
+          "    public Main() { }",
+          "    public int run(int[] args) {",
+          "      Probe live = new Probe();",
+          "      for(int i = 0; i < 5000; i = i + 1) {",
+          "        Probe dead = new Probe();",
+          "      }",
+          "      if(Probe.cleanupCount > 0 && Probe.finalizeCount > 0 && Probe.cleanupCount < Probe.finalizeCount) {",
+          "        return 0;",
+          "      }",
+          "      return 1;",
+          "    }",
+          "  }",
+          "}",
+        ].join("\n"),
+      );
+      const project = resolveProjectFromRoot(root, { env: {} });
+      const model = analyzeProject(project);
+      const result = buildProject(project, model, {
+        outDir: join(root, "build"),
+        executableName: "app",
+      });
+      const run = spawnSync(result.executablePath, [], { encoding: "utf8" });
+      expect(run.status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   buildTest("builds and runs String overloads", () => {
     const root = mkdtempSync(join(tmpdir(), "copl-string-"));
     try {

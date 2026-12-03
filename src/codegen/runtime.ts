@@ -18,6 +18,7 @@ typedef struct copl_type_descriptor {
     size_t elem_size;
     copl_trace_fn trace;
     void (*cleanup)(void*);
+    void (*finalize)(void*);
 } copl_type_descriptor;
 
 #define COPL_TYPE_CLASS 1
@@ -36,6 +37,7 @@ static const copl_type_descriptor copl_desc_primitive_array = {
     COPL_TYPE_ARRAY,
     0,
     1,
+    NULL,
     NULL,
     NULL
 };
@@ -104,63 +106,118 @@ static copl_gc_header* copl_gc_detach_dead_locked(void) {
     return dead;
 }
 
+static void copl_gc_mark_roots_locked(void) {
+    for (size_t index = 0; index < copl_gc_root_count_value; index += 1) {
+        copl_gc_root root = copl_gc_roots[index];
+        if (root.slot == NULL) {
+            continue;
+        }
+        if (root.is_array) {
+            copl_gc_mark_array(*(copl_array*)root.slot);
+        } else {
+            copl_gc_mark_object(*(void**)root.slot);
+        }
+    }
+}
+
 static void copl_gc_safepoint(void) {
     pthread_mutex_lock(&copl_gc_mutex);
     if (copl_gc_collecting) {
         pthread_mutex_unlock(&copl_gc_mutex);
         return;
     }
-    if (copl_gc_active_tasks == 0 && copl_gc_allocations >= copl_gc_threshold) {
-        size_t cleanup_count = 0;
-        for (copl_gc_header* header = copl_gc_heap; header != NULL; header = header->next) {
-            if (header->descriptor != NULL && header->descriptor->cleanup != NULL) {
-                cleanup_count += 1;
-            }
-        }
-        copl_gc_header** cleanup_objects = NULL;
-        if (cleanup_count > 0) {
-            cleanup_objects = (copl_gc_header**)malloc(cleanup_count * sizeof(copl_gc_header*));
-            if (cleanup_objects == NULL) {
-                copl_panic("out of memory");
-            }
-            size_t cleanup_index = 0;
-            for (copl_gc_header* header = copl_gc_heap; header != NULL; header = header->next) {
-                if (header->descriptor != NULL && header->descriptor->cleanup != NULL) {
-                    cleanup_objects[cleanup_index] = header;
-                    cleanup_index += 1;
-                }
-            }
-        }
-
-        copl_gc_allocations = 0;
-        copl_gc_collecting = true;
+    if (copl_gc_active_tasks != 0 || copl_gc_allocations < copl_gc_threshold) {
         pthread_mutex_unlock(&copl_gc_mutex);
-        for (size_t index = 0; index < cleanup_count; index += 1) {
-            copl_gc_header* header = cleanup_objects[index];
-            header->descriptor->cleanup((void*)(header + 1));
-        }
-        free(cleanup_objects);
-        pthread_mutex_lock(&copl_gc_mutex);
-
-        for (size_t index = 0; index < copl_gc_root_count_value; index += 1) {
-            copl_gc_root root = copl_gc_roots[index];
-            if (root.slot == NULL) {
-                continue;
-            }
-            if (root.is_array) {
-                copl_gc_mark_array(*(copl_array*)root.slot);
-            } else {
-                copl_gc_mark_object(*(void**)root.slot);
-            }
-        }
-        copl_gc_header* dead = copl_gc_detach_dead_locked();
-        while (dead != NULL) {
-            copl_gc_header* header = dead;
-            dead = dead->next;
-            free(header);
-        }
-        copl_gc_collecting = false;
+        return;
     }
+
+    copl_gc_allocations = 0;
+    copl_gc_collecting = true;
+    copl_gc_mark_roots_locked();
+
+    size_t cleanup_count = 0;
+    for (copl_gc_header* header = copl_gc_heap; header != NULL; header = header->next) {
+        if (
+            header->mark != 0 &&
+            header->descriptor != NULL &&
+            header->descriptor->cleanup != NULL
+        ) {
+            cleanup_count += 1;
+        }
+    }
+    copl_gc_header** cleanup_objects = NULL;
+    if (cleanup_count > 0) {
+        cleanup_objects = (copl_gc_header**)malloc(cleanup_count * sizeof(copl_gc_header*));
+        if (cleanup_objects == NULL) {
+            copl_panic("out of memory");
+        }
+        size_t cleanup_index = 0;
+        for (copl_gc_header* header = copl_gc_heap; header != NULL; header = header->next) {
+            if (
+                header->mark != 0 &&
+                header->descriptor != NULL &&
+                header->descriptor->cleanup != NULL
+            ) {
+                cleanup_objects[cleanup_index] = header;
+                cleanup_index += 1;
+            }
+        }
+    }
+
+    pthread_mutex_unlock(&copl_gc_mutex);
+    for (size_t index = 0; index < cleanup_count; index += 1) {
+        copl_gc_header* header = cleanup_objects[index];
+        header->descriptor->cleanup((void*)(header + 1));
+    }
+    free(cleanup_objects);
+    pthread_mutex_lock(&copl_gc_mutex);
+
+    copl_gc_mark_roots_locked();
+
+    size_t finalize_count = 0;
+    for (copl_gc_header* header = copl_gc_heap; header != NULL; header = header->next) {
+        if (
+            header->mark == 0 &&
+            header->descriptor != NULL &&
+            header->descriptor->finalize != NULL
+        ) {
+            finalize_count += 1;
+        }
+    }
+    copl_gc_header** finalize_objects = NULL;
+    if (finalize_count > 0) {
+        finalize_objects = (copl_gc_header**)malloc(finalize_count * sizeof(copl_gc_header*));
+        if (finalize_objects == NULL) {
+            copl_panic("out of memory");
+        }
+        size_t finalize_index = 0;
+        for (copl_gc_header* header = copl_gc_heap; header != NULL; header = header->next) {
+            if (
+                header->mark == 0 &&
+                header->descriptor != NULL &&
+                header->descriptor->finalize != NULL
+            ) {
+                finalize_objects[finalize_index] = header;
+                finalize_index += 1;
+            }
+        }
+    }
+    copl_gc_header* dead = copl_gc_detach_dead_locked();
+    pthread_mutex_unlock(&copl_gc_mutex);
+
+    for (size_t index = 0; index < finalize_count; index += 1) {
+        copl_gc_header* header = finalize_objects[index];
+        header->descriptor->finalize((void*)(header + 1));
+    }
+    free(finalize_objects);
+
+    pthread_mutex_lock(&copl_gc_mutex);
+    while (dead != NULL) {
+        copl_gc_header* header = dead;
+        dead = dead->next;
+        free(header);
+    }
+    copl_gc_collecting = false;
     pthread_mutex_unlock(&copl_gc_mutex);
 }
 
@@ -492,14 +549,35 @@ typedef struct copl_task {
     struct copl_task* next;
 } copl_task;
 
+static void copl_task_free_handle(copl_task* task) {
+    pthread_cond_destroy(&task->condition);
+    pthread_mutex_destroy(&task->mutex);
+    free(task);
+}
+
+static void copl_task_destroy(copl_task* task) {
+    void* result = task->result;
+    task->result = NULL;
+    free(result);
+    copl_task_free_handle(task);
+}
+
 static void copl_task_execute(copl_task* task) {
     void* result = task->function(task->argument);
     pthread_mutex_lock(&task->mutex);
     task->result = result;
     task->done = true;
+    bool detached = task->detached;
+    if (detached) {
+        task->result = NULL;
+    }
     pthread_cond_broadcast(&task->condition);
     pthread_mutex_unlock(&task->mutex);
     copl_gc_task_end();
+    if (detached) {
+        free(result);
+        copl_task_free_handle(task);
+    }
 }
 
 static void* copl_task_entry(void* raw) {
@@ -613,27 +691,48 @@ static bool copl_task_is_done(copl_task* task) {
 }
 
 static void* copl_task_join(copl_task* task) {
+    if (task == NULL) {
+        copl_panic("cannot join a null task");
+    }
     pthread_mutex_lock(&task->mutex);
     while (!task->done) {
         pthread_cond_wait(&task->condition, &task->mutex);
     }
-    void* result = task->result;
-    bool detached = task->detached;
-    bool dedicated = task->dedicated;
-    pthread_mutex_unlock(&task->mutex);
-    if (dedicated && !detached) {
-        pthread_join(task->thread, NULL);
+    if (task->detached) {
+        pthread_mutex_unlock(&task->mutex);
+        copl_panic("cannot join a detached task");
     }
-    return result;
-}
-
-static void copl_task_detach(copl_task* task) {
-    pthread_mutex_lock(&task->mutex);
-    task->detached = true;
+    void* result = task->result;
+    task->result = NULL;
     bool dedicated = task->dedicated;
     pthread_mutex_unlock(&task->mutex);
     if (dedicated) {
-        pthread_detach(task->thread);
+        pthread_join(task->thread, NULL);
+    }
+    copl_task_free_handle(task);
+    return result;
+}
+
+static void copl_task_join_discard(copl_task* task) {
+    void* result = copl_task_join(task);
+    free(result);
+}
+
+static void copl_task_detach(copl_task* task) {
+    if (task == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&task->mutex);
+    task->detached = true;
+    bool done = task->done;
+    bool dedicated = task->dedicated;
+    pthread_t thread = task->thread;
+    pthread_mutex_unlock(&task->mutex);
+    if (dedicated) {
+        pthread_detach(thread);
+    }
+    if (done) {
+        copl_task_destroy(task);
     }
 }
 `;

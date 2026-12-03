@@ -41,6 +41,9 @@ Reading the task result directly joins the main thread:
 int result = task;  // blocks until the task finishes, then reads the result
 ```
 
+Joining consumes the task handle: the handle and its result storage are released
+once the value has been read.
+
 The type model is:
 
 ```text
@@ -86,7 +89,9 @@ The current runtime provides:
 - non-blocking completion probes through `copl_task_is_done`;
 - blocking joins through `copl_task_join`;
 - detached fire-and-forget execution for statement-position spawns;
-- result publication synchronized through a mutex and condition variable.
+- result publication synchronized through a mutex and condition variable;
+- joined tasks release their handle and result storage after the value is read;
+- detached tasks release their handle and result storage when execution finishes.
 
 GC interaction:
 

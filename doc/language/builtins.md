@@ -67,8 +67,12 @@ The value must be `char[]`.
 
 ## Runtime/internal hooks
 
-Names beginning with `__` are reserved for runtime support. `__cleanup` is the
-GC cleanup hook: it takes no parameters, returns `void`, and is called for both
-live and unreachable managed objects during collection.
+Names beginning with `__` are reserved for runtime support. Managed classes may
+declare two GC hooks, both taking no parameters and returning `void`:
+
+- `__cleanup` runs for live objects during collection and is intended for
+  compaction or other maintenance.
+- `__finalize` runs once for unreachable objects before their storage is
+  released.
 
 Such members must be declared `internal` or `private`.

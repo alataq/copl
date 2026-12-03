@@ -44,7 +44,7 @@ describe("example projects", () => {
       expect(run.status).toBe(0);
       expect(run.stdout).toContain("worker score=42");
       expect(run.stdout).toContain("priority total=7");
-      expect(run.stdout).toContain("__cleanup triggered by GC");
+      expect(run.stdout).toContain("__finalize triggered by GC");
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
