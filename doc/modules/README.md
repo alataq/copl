@@ -31,6 +31,19 @@ modules/copl/io/console.copl    -> doc/modules/copl/io/console.md
 - `copl/net/socket` — `copl/net/socket.md`
 - `copl/net/url` — `copl/net/url.md`
 - `copl/net/http` — `copl/net/http.md`
+- `copl/data` — `copl/data.md`
+- `copl/data/json` — `copl/data/json.md`
+- `copl/data/ndjson` — `copl/data/ndjson.md`
+- `copl/data/yaml` — `copl/data/yaml.md`
+- `copl/data/toml` — `copl/data/toml.md`
+- `copl/data/xml` — `copl/data/xml.md`
+- `copl/data/hcl` — `copl/data/hcl.md`
+- `copl/data/csv` — `copl/data/csv.md`
+- `copl/data/tsv` — `copl/data/tsv.md`
+- `copl/data/ini` — `copl/data/ini.md`
+- `copl/data/dotenv` — `copl/data/dotenv.md`
+- `copl/data/properties` — `copl/data/properties.md`
+- `copl/data/file` — `copl/data/file.md`
 
 ## Suggested structure
 
