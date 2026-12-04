@@ -1,0 +1,281 @@
+import copl.data;
+import copl.data.json;
+import copl.data.ndjson;
+import copl.data.yaml;
+import copl.data.toml;
+import copl.data.xml;
+import copl.data.hcl;
+import copl.data.csv;
+import copl.data.tsv;
+import copl.data.ini;
+import copl.data.dotenv;
+import copl.data.properties;
+import copl.io.fs;
+import copl.string;
+
+namespace data {
+    public class DataFile extends BaseCodec {
+        private DataFormat format;
+
+        public DataFile(DataFormat format) {
+            super();
+            self.format = format;
+        }
+
+        public DataFormat dataFormat() {
+            return self.format;
+        }
+
+        public std::String formatName() {
+            if(self.format == DataFormat.Json) {
+                return new std::String("json");
+            }
+            if(self.format == DataFormat.Jsonc) {
+                return new std::String("jsonc");
+            }
+            if(self.format == DataFormat.Json5) {
+                return new std::String("json5");
+            }
+            if(self.format == DataFormat.Ndjson) {
+                return new std::String("ndjson");
+            }
+            if(self.format == DataFormat.Yaml) {
+                return new std::String("yaml");
+            }
+            if(self.format == DataFormat.Toml) {
+                return new std::String("toml");
+            }
+            if(self.format == DataFormat.Xml) {
+                return new std::String("xml");
+            }
+            if(self.format == DataFormat.Hcl) {
+                return new std::String("hcl");
+            }
+            if(self.format == DataFormat.Csv) {
+                return new std::String("csv");
+            }
+            if(self.format == DataFormat.Tsv) {
+                return new std::String("tsv");
+            }
+            if(self.format == DataFormat.Ini) {
+                return new std::String("ini");
+            }
+            if(self.format == DataFormat.Env) {
+                return new std::String("env");
+            }
+            if(self.format == DataFormat.Properties) {
+                return new std::String("properties");
+            }
+            return new std::String("unknown");
+        }
+
+        protected DataCodec? makeCodec() {
+            if(self.format == DataFormat.Json) {
+                return new Json();
+            }
+            if(self.format == DataFormat.Jsonc) {
+                return new Jsonc();
+            }
+            if(self.format == DataFormat.Json5) {
+                return new Json5();
+            }
+            if(self.format == DataFormat.Ndjson) {
+                return new Ndjson();
+            }
+            if(self.format == DataFormat.Yaml) {
+                return new Yaml();
+            }
+            if(self.format == DataFormat.Toml) {
+                return new Toml();
+            }
+            if(self.format == DataFormat.Xml) {
+                return new Xml();
+            }
+            if(self.format == DataFormat.Hcl) {
+                return new Hcl();
+            }
+            if(self.format == DataFormat.Csv) {
+                return new Csv();
+            }
+            if(self.format == DataFormat.Tsv) {
+                return new Tsv();
+            }
+            if(self.format == DataFormat.Ini) {
+                return new Ini();
+            }
+            if(self.format == DataFormat.Env) {
+                return new Env();
+            }
+            if(self.format == DataFormat.Properties) {
+                return new Properties();
+            }
+            return null;
+        }
+
+        public DataValue? parseText(std::String text) {
+            self.clearError();
+            DataCodec? maybeCodec = self.makeCodec();
+            if(maybeCodec == null) {
+                self.fail(
+                    DataErrorKind.InvalidSyntax,
+                    new std::String("unknown data format"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            DataCodec codec = maybeCodec;
+            DataValue? result = codec.parseText(text);
+            self.error = codec.lastError();
+            return result;
+        }
+
+        public std::String writeText(DataValue value) {
+            self.clearError();
+            DataCodec? maybeCodec = self.makeCodec();
+            if(maybeCodec == null) {
+                self.fail(
+                    DataErrorKind.InvalidSyntax,
+                    new std::String("unknown data format"),
+                    0,
+                    1,
+                    1
+                );
+                return new std::String();
+            }
+            DataCodec codec = maybeCodec;
+            return codec.writeText(value);
+        }
+
+        public std::String writePretty(DataValue value) {
+            self.clearError();
+            DataCodec? maybeCodec = self.makeCodec();
+            if(maybeCodec == null) {
+                self.fail(
+                    DataErrorKind.InvalidSyntax,
+                    new std::String("unknown data format"),
+                    0,
+                    1,
+                    1
+                );
+                return new std::String();
+            }
+            DataCodec codec = maybeCodec;
+            return codec.writePretty(value);
+        }
+
+        public DataValue? readFile(std::String path) {
+            self.clearError();
+            std::String? text = Fs.readFileText(path, 16777216);
+            if(text == null) {
+                self.fail(
+                    DataErrorKind.Io,
+                    new std::String("could not read file"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            std::String found = text;
+            return self.parseText(found);
+        }
+
+        public bool writeFile(std::String path, DataValue value) {
+            self.clearError();
+            return Fs.writeFileText(path, self.writeText(value));
+        }
+
+        public static DataFormat detectFormat(std::String path) {
+            std::String lower = DataFile.lowercase(path);
+            if(DataFile.endsWith(lower, new std::String(".json"))) {
+                return DataFormat.Json;
+            }
+            if(DataFile.endsWith(lower, new std::String(".jsonc"))) {
+                return DataFormat.Jsonc;
+            }
+            if(DataFile.endsWith(lower, new std::String(".json5"))) {
+                return DataFormat.Json5;
+            }
+            if(DataFile.endsWith(lower, new std::String(".ndjson")) || DataFile.endsWith(lower, new std::String(".jsonl"))) {
+                return DataFormat.Ndjson;
+            }
+            if(DataFile.endsWith(lower, new std::String(".yaml")) || DataFile.endsWith(lower, new std::String(".yml"))) {
+                return DataFormat.Yaml;
+            }
+            if(DataFile.endsWith(lower, new std::String(".toml"))) {
+                return DataFormat.Toml;
+            }
+            if(DataFile.endsWith(lower, new std::String(".xml")) || DataFile.endsWith(lower, new std::String(".svg"))) {
+                return DataFormat.Xml;
+            }
+            if(
+                DataFile.endsWith(lower, new std::String(".hcl")) ||
+                DataFile.endsWith(lower, new std::String(".tf")) ||
+                DataFile.endsWith(lower, new std::String(".tfvars"))
+            ) {
+                return DataFormat.Hcl;
+            }
+            if(DataFile.endsWith(lower, new std::String(".csv"))) {
+                return DataFormat.Csv;
+            }
+            if(DataFile.endsWith(lower, new std::String(".tsv"))) {
+                return DataFormat.Tsv;
+            }
+            if(DataFile.endsWith(lower, new std::String(".ini"))) {
+                return DataFormat.Ini;
+            }
+            if(DataFile.endsWith(lower, new std::String(".env")) || DataFile.endsWith(lower, new std::String(".env.local"))) {
+                return DataFormat.Env;
+            }
+            if(DataFile.endsWith(lower, new std::String(".properties"))) {
+                return DataFormat.Properties;
+            }
+            return DataFormat.Unknown;
+        }
+
+        public static DataValue? load(std::String path, DataFormat format) {
+            DataFile file = new DataFile(format);
+            return file.readFile(path);
+        }
+
+        public static DataValue? loadAuto(std::String path) {
+            DataFormat format = DataFile.detectFormat(path);
+            if(format == DataFormat.Unknown) {
+                return null;
+            }
+            return DataFile.load(path, format);
+        }
+
+        public static bool save(std::String path, DataValue value, DataFormat format) {
+            DataFile file = new DataFile(format);
+            return file.writeFile(path, value);
+        }
+
+        private static std::String lowercase(std::String value) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current >= 'A' && current <= 'Z') {
+                    current = char(int(current - 'A') + int('a'));
+                }
+                builder.append(current);
+            }
+            return builder.toString();
+        }
+
+        private static bool endsWith(std::String value, std::String suffix) {
+            if(suffix.getLength() > value.getLength()) {
+                return false;
+            }
+            int start = value.getLength() - suffix.getLength();
+            for(int i = 0; i < suffix.getLength(); i++) {
+                if(value.charAt(start + i) != suffix.charAt(i)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+}

@@ -1,0 +1,797 @@
+import copl.data;
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public class Xml extends BaseCodec {
+        private std::String inputText;
+        private int index;
+        private int line;
+        private int column;
+        private DataLimits limits;
+        private int nodeCount;
+
+        public Xml() {
+            super();
+            self.inputText = new std::String();
+            self.index = 0;
+            self.line = 1;
+            self.column = 1;
+            self.limits = new DataLimits();
+            self.nodeCount = 0;
+        }
+
+        public std::String formatName() {
+            return new std::String("xml");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return self.parseChars(text.toArray(), new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text) {
+            return self.parseChars(text, new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text, DataLimits limits) {
+            self.clearError();
+            if(text.len > limits.maxBytes) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("input exceeds the maximum size"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            self.inputText = new std::String(text);
+            self.index = 0;
+            self.line = 1;
+            self.column = 1;
+            self.limits = limits;
+            self.nodeCount = 0;
+            DataValue root = DataValue.ofObject();
+            while(true) {
+                self.skipWhitespace();
+                if(self.eof()) {
+                    break;
+                }
+                if(self.startsWith("<?")) {
+                    self.skipProcessingInstruction();
+                    continue;
+                }
+                if(self.startsWith("<!--")) {
+                    if(!self.skipComment()) {
+                        return null;
+                    }
+                    continue;
+                }
+                if(self.startsWith("<!DOCTYPE")) {
+                    if(!self.skipDoctype()) {
+                        return null;
+                    }
+                    continue;
+                }
+                if(self.peek() != '<') {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected an XML element"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                self.advance();
+                std::String? name = self.parseName();
+                if(name == null) {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected an element name"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                std::String elementName = name;
+                DataValue? element = self.parseElement(elementName, 1);
+                if(element == null) {
+                    return null;
+                }
+                DataValue found = element;
+                self.addChild(root, elementName, found);
+                if(root.members.getLength() > limits.maxItems) {
+                    self.fail(
+                        DataErrorKind.SizeLimit,
+                        new std::String("too many root elements"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+            }
+            return root;
+        }
+
+        private DataValue? parseElement(std::String name, int depth) {
+            if(depth > self.limits.maxDepth) {
+                self.fail(
+                    DataErrorKind.DepthLimit,
+                    new std::String("maximum nesting depth exceeded"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            self.nodeCount++;
+            if(self.nodeCount > self.limits.maxItems) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("too many XML nodes"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            DataValue object = DataValue.ofObject();
+            bool hasAttributes = false;
+            while(true) {
+                self.skipWhitespace();
+                if(self.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated start tag"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                if(self.startsWith("/>")) {
+                    self.consumeText("/>");
+                    return object;
+                }
+                if(self.peek() == '>') {
+                    self.advance();
+                    break;
+                }
+                std::String? attributeName = self.parseName();
+                if(attributeName == null) {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected an attribute name"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                std::String attrName = attributeName;
+                self.skipWhitespace();
+                if(!self.expect('=')) {
+                    return null;
+                }
+                self.skipWhitespace();
+                if(self.eof() || (self.peek() != '"' && self.peek() != '\'')) {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected a quoted attribute value"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                char quote = self.advance();
+                TextBuilder attrValue = new TextBuilder();
+                while(!self.eof() && self.peek() != quote) {
+                    char current = self.advance();
+                    if(current == '&') {
+                        if(!self.parseEntity(attrValue)) {
+                            return null;
+                        }
+                    } else {
+                        attrValue.append(current);
+                    }
+                }
+                if(self.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated attribute value"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                self.advance();
+                object.set(attrName.concat(new std::String("@")), DataValue.ofString(attrValue.toString()));
+                hasAttributes = true;
+            }
+            TextBuilder text = new TextBuilder();
+            bool hasText = false;
+            bool hasChildren = false;
+            while(true) {
+                if(self.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated element"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                if(self.startsWith("</")) {
+                    self.consumeText("</");
+                    self.skipWhitespace();
+                    std::String? closing = self.parseName();
+                    if(closing == null) {
+                        self.fail(
+                            DataErrorKind.UnexpectedToken,
+                            new std::String("expected a closing tag name"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                    std::String closingName = closing;
+                    self.skipWhitespace();
+                    if(!self.expect('>')) {
+                        return null;
+                    }
+                    if(!closingName.equals(name)) {
+                        self.fail(
+                            DataErrorKind.InvalidSyntax,
+                            new std::String("mismatched closing tag"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                    break;
+                }
+                if(self.startsWith("<!--")) {
+                    if(!self.skipComment()) {
+                        return null;
+                    }
+                    continue;
+                }
+                if(self.startsWith("<![CDATA[")) {
+                    self.consumeText("<![CDATA[");
+                    while(!self.eof() && !self.startsWith("]]>")) {
+                        text.append(self.advance());
+                    }
+                    if(self.eof()) {
+                        self.fail(
+                            DataErrorKind.UnexpectedEnd,
+                            new std::String("unterminated CDATA section"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                    self.consumeText("]]>");
+                    hasText = true;
+                    continue;
+                }
+                if(self.startsWith("<?")) {
+                    self.skipProcessingInstruction();
+                    continue;
+                }
+                if(self.peek() == '<') {
+                    self.advance();
+                    std::String? childName = self.parseName();
+                    if(childName == null) {
+                        self.fail(
+                            DataErrorKind.UnexpectedToken,
+                            new std::String("expected a child element name"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                    std::String foundName = childName;
+                    DataValue? child = self.parseElement(foundName, depth + 1);
+                    if(child == null) {
+                        return null;
+                    }
+                    DataValue childValue = child;
+                    self.addChild(object, foundName, childValue);
+                    hasChildren = true;
+                    continue;
+                }
+                char current = self.advance();
+                if(current == '&') {
+                    if(!self.parseEntity(text)) {
+                        return null;
+                    }
+                    hasText = true;
+                } else {
+                    text.append(current);
+                    if(current != ' ' && current != '\t' && current != '\n' && current != '\r') {
+                        hasText = true;
+                    }
+                }
+            }
+            if(hasText) {
+                object.set(new std::String("#text"), DataValue.ofString(text.toString()));
+            }
+            if(!hasAttributes && !hasChildren) {
+                if(!hasText) {
+                    return DataValue.ofString(new std::String());
+                }
+                return DataValue.ofString(text.toString());
+            }
+            return object;
+        }
+
+        private void addChild(DataValue object, std::String name, DataValue value) {
+            std::String key = name.concat(new std::String("@element"));
+            if(!object.has(key)) {
+                object.set(key, value);
+                return;
+            }
+            DataValue? existing = object.get(key);
+            if(existing == null) {
+                object.set(key, value);
+                return;
+            }
+            DataValue found = existing;
+            if(found.isArray()) {
+                found.items.add(value);
+                return;
+            }
+            DataValue array = DataValue.ofArray();
+            array.items.add(found);
+            array.items.add(value);
+            object.set(key, array);
+        }
+
+        private std::String? parseName() {
+            self.skipWhitespace();
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                char current = self.peek();
+                if(
+                    (current >= 'a' && current <= 'z') ||
+                    (current >= 'A' && current <= 'Z') ||
+                    (current >= '0' && current <= '9') ||
+                    current == '_' || current == '-' || current == '.' || current == ':'
+                ) {
+                    builder.append(current);
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            if(builder.getLength() == 0) {
+                return null;
+            }
+            return builder.toString();
+        }
+
+        private bool parseEntity(TextBuilder builder) {
+            TextBuilder name = new TextBuilder();
+            while(!self.eof() && self.peek() != ';') {
+                name.append(self.advance());
+            }
+            if(self.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedEnd,
+                    new std::String("unterminated entity"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            self.advance();
+            std::String entity = name.toString();
+            if(entity.equals("amp")) {
+                builder.append('&');
+            } else if(entity.equals("lt")) {
+                builder.append('<');
+            } else if(entity.equals("gt")) {
+                builder.append('>');
+            } else if(entity.equals("quot")) {
+                builder.append('"');
+            } else if(entity.equals("apos")) {
+                builder.append('\'');
+            } else if(entity.getLength() > 1 && entity.charAt(0) == '#') {
+                int code = 0;
+                int start = 1;
+                bool hex = false;
+                if(entity.charAt(1) == 'x' || entity.charAt(1) == 'X') {
+                    hex = true;
+                    start = 2;
+                }
+                for(int i = start; i < entity.getLength(); i++) {
+                    int digit = self.hexDigit(entity.charAt(i));
+                    if(hex) {
+                        if(digit < 0) {
+                            self.fail(
+                                DataErrorKind.InvalidEscape,
+                                new std::String("invalid character reference"),
+                                self.index,
+                                self.line,
+                                self.column
+                            );
+                            return false;
+                        }
+                        code = code * 16 + digit;
+                    } else {
+                        char current = entity.charAt(i);
+                        if(current < '0' || current > '9') {
+                            self.fail(
+                                DataErrorKind.InvalidEscape,
+                                new std::String("invalid character reference"),
+                                self.index,
+                                self.line,
+                                self.column
+                            );
+                            return false;
+                        }
+                        code = code * 10 + int(current - '0');
+                    }
+                }
+                if(code <= 0 || code > 1114111 || (code >= 55296 && code <= 57343)) {
+                    self.fail(
+                        DataErrorKind.InvalidEscape,
+                        new std::String("invalid character reference"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return false;
+                }
+                self.appendUtf8(builder, code);
+            } else {
+                self.fail(
+                    DataErrorKind.InvalidEscape,
+                    new std::String("unknown entity"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            return true;
+        }
+
+        private void appendUtf8(TextBuilder builder, int code) {
+            if(code <= 127) {
+                builder.append(char(code));
+            } else if(code <= 2047) {
+                builder.append(char(192 + (code / 64)));
+                builder.append(char(128 + (code % 64)));
+            } else if(code <= 65535) {
+                builder.append(char(224 + (code / 4096)));
+                builder.append(char(128 + ((code / 64) % 64)));
+                builder.append(char(128 + (code % 64)));
+            } else {
+                builder.append(char(240 + (code / 262144)));
+                builder.append(char(128 + ((code / 4096) % 64)));
+                builder.append(char(128 + ((code / 64) % 64)));
+                builder.append(char(128 + (code % 64)));
+            }
+        }
+
+        private int hexDigit(char value) {
+            if(value >= '0' && value <= '9') {
+                return int(value - '0');
+            }
+            if(value >= 'a' && value <= 'f') {
+                return 10 + int(value - 'a');
+            }
+            if(value >= 'A' && value <= 'F') {
+                return 10 + int(value - 'A');
+            }
+            return -1;
+        }
+
+        private bool skipComment() {
+            self.consumeText("<!--");
+            while(!self.eof() && !self.startsWith("-->")) {
+                self.advance();
+            }
+            if(self.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedEnd,
+                    new std::String("unterminated comment"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            self.consumeText("-->");
+            return true;
+        }
+
+        private void skipProcessingInstruction() {
+            self.consumeText("<?");
+            while(!self.eof() && !self.startsWith("?>")) {
+                self.advance();
+            }
+            if(!self.eof()) {
+                self.consumeText("?>");
+            }
+        }
+
+        private bool skipDoctype() {
+            self.consumeText("<!DOCTYPE");
+            int depth = 0;
+            while(!self.eof()) {
+                char current = self.advance();
+                if(current == '[') {
+                    depth++;
+                } else if(current == ']') {
+                    if(depth > 0) {
+                        depth--;
+                    }
+                } else if(current == '>' && depth == 0) {
+                    return true;
+                }
+            }
+            self.fail(
+                DataErrorKind.UnexpectedEnd,
+                new std::String("unterminated doctype"),
+                self.index,
+                self.line,
+                self.column
+            );
+            return false;
+        }
+
+        public std::String writeText(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            if(value.isObject()) {
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    DataMember member = value.members.get(i);
+                    std::String name = self.decodeKey(member.name);
+                    self.writeElement(builder, name, member.value);
+                }
+            }
+            return builder.toString();
+        }
+
+        public std::String writePretty(DataValue value) {
+            return self.writeText(value);
+        }
+
+        private void writeElement(TextBuilder builder, std::String name, DataValue value) {
+            if(value.isArray()) {
+                for(int i = 0; i < value.items.getLength(); i++) {
+                    self.writeElement(builder, name, value.items.get(i));
+                }
+                return;
+            }
+            builder.append('<');
+            builder.appendString(name);
+            if(value.isObject()) {
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    DataMember member = value.members.get(i);
+                    if(self.isAttributeKey(member.name)) {
+                        builder.append(' ');
+                        builder.appendString(self.decodeKey(member.name));
+                        builder.appendChars("=\"");
+                        builder.appendString(self.escapeAttribute(self.valueText(member.value)));
+                        builder.append('"');
+                    }
+                }
+            }
+            std::String text = new std::String();
+            bool hasText = false;
+            if(value.isObject()) {
+                DataValue? found = value.getChars("#text");
+                if(found != null) {
+                    DataValue textValue = found;
+                    text = self.valueText(textValue);
+                    hasText = text.getLength() > 0;
+                }
+            } else if(!value.isObject()) {
+                text = self.valueText(value);
+                hasText = text.getLength() > 0;
+            }
+            bool hasChildren = false;
+            if(value.isObject()) {
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    DataMember member = value.members.get(i);
+                    if(!self.isAttributeKey(member.name) && !self.isTextKey(member.name)) {
+                        hasChildren = true;
+                    }
+                }
+            }
+            if(!hasText && !hasChildren) {
+                builder.appendChars("/>");
+                return;
+            }
+            builder.append('>');
+            if(hasText) {
+                builder.appendString(self.escapeText(text));
+            }
+            if(value.isObject()) {
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    DataMember member = value.members.get(i);
+                    if(!self.isAttributeKey(member.name) && !self.isTextKey(member.name)) {
+                        self.writeElement(builder, self.decodeKey(member.name), member.value);
+                    }
+                }
+            }
+            builder.appendChars("</");
+            builder.appendString(name);
+            builder.append('>');
+        }
+
+        private bool isAttributeKey(std::String name) {
+            if(name.getLength() < 2) {
+                return false;
+            }
+            return name.charAt(name.getLength() - 1) == '@';
+        }
+
+        private bool isTextKey(std::String name) {
+            return name.equals("#text");
+        }
+
+        private std::String decodeKey(std::String name) {
+            if(self.isAttributeKey(name)) {
+                return name.substring(0, name.getLength() - 1);
+            }
+            if(name.getLength() > 8 && name.charAt(name.getLength() - 8) == '@') {
+                return name.substring(0, name.getLength() - 8);
+            }
+            return name;
+        }
+
+        private std::String valueText(DataValue value) {
+            if(value.kind == DataKind.String) {
+                return value.text;
+            }
+            if(value.kind == DataKind.Int) {
+                return String.format("%d", value.intValue);
+            }
+            if(value.kind == DataKind.Float) {
+                return String.format("%f", value.floatValue);
+            }
+            if(value.kind == DataKind.Bool) {
+                if(value.boolValue) {
+                    return new std::String("true");
+                }
+                return new std::String("false");
+            }
+            if(value.kind == DataKind.DateTime) {
+                return value.dateTimeText;
+            }
+            return new std::String();
+        }
+
+        private std::String escapeText(std::String value) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current == '&') {
+                    builder.appendChars("&amp;");
+                } else if(current == '<') {
+                    builder.appendChars("&lt;");
+                } else if(current == '>') {
+                    builder.appendChars("&gt;");
+                } else {
+                    builder.append(current);
+                }
+            }
+            return builder.toString();
+        }
+
+        private std::String escapeAttribute(std::String value) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current == '&') {
+                    builder.appendChars("&amp;");
+                } else if(current == '<') {
+                    builder.appendChars("&lt;");
+                } else if(current == '>') {
+                    builder.appendChars("&gt;");
+                } else if(current == '"') {
+                    builder.appendChars("&quot;");
+                } else if(current == '\'') {
+                    builder.appendChars("&apos;");
+                } else {
+                    builder.append(current);
+                }
+            }
+            return builder.toString();
+        }
+
+        private bool eof() {
+            return self.index >= self.inputText.getLength();
+        }
+
+        private char peek() {
+            if(self.eof()) {
+                return '\0';
+            }
+            return self.inputText.charAt(self.index);
+        }
+
+        private char advance() {
+            if(self.eof()) {
+                return '\0';
+            }
+            char value = self.inputText.charAt(self.index);
+            self.index++;
+            if(value == '\n') {
+                self.line++;
+                self.column = 1;
+            } else {
+                self.column++;
+            }
+            return value;
+        }
+
+        private bool startsWith(char[] text) {
+            if(self.index + text.len > self.inputText.getLength()) {
+                return false;
+            }
+            for(int i = 0; i < text.len; i++) {
+                if(self.inputText.charAt(self.index + i) != text[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void consumeText(char[] text) {
+            for(int i = 0; i < text.len; i++) {
+                self.advance();
+            }
+        }
+
+        private bool expect(char value) {
+            if(self.eof() || self.peek() != value) {
+                self.fail(
+                    DataErrorKind.UnexpectedToken,
+                    new std::String("unexpected token"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            self.advance();
+            return true;
+        }
+
+        private void skipWhitespace() {
+            while(!self.eof()) {
+                char current = self.peek();
+                if(current == ' ' || current == '\t' || current == '\n' || current == '\r') {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        public static DataValue? fromText(std::String text) {
+            Xml xml = new Xml();
+            return xml.parseText(text);
+        }
+
+        public static std::String toText(DataValue value) {
+            Xml xml = new Xml();
+            return xml.writeText(value);
+        }
+    }
+}

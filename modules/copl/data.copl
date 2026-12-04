@@ -1,0 +1,575 @@
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public enum DataKind {
+        Null,
+        Bool,
+        Int,
+        Float,
+        String,
+        Array,
+        Object,
+        DateTime
+    }
+
+    public enum DataErrorKind {
+        None,
+        UnexpectedEnd,
+        UnexpectedToken,
+        InvalidEscape,
+        InvalidNumber,
+        InvalidUtf8,
+        DuplicateKey,
+        TrailingComma,
+        UnsupportedExpression,
+        DepthLimit,
+        SizeLimit,
+        InvalidSyntax,
+        Io
+    }
+
+    public class DataError {
+        public DataErrorKind kind;
+        public std::String message;
+        public int offset;
+        public int line;
+        public int column;
+
+        public DataError(
+            DataErrorKind kind,
+            std::String message,
+            int offset,
+            int line,
+            int column
+        ) {
+            self.kind = kind;
+            self.message = message;
+            self.offset = offset;
+            self.line = line;
+            self.column = column;
+        }
+    }
+
+    public class DataLimits {
+        public int maxBytes;
+        public int maxDepth;
+        public int maxStringLength;
+        public int maxItems;
+
+        public DataLimits() {
+            self.maxBytes = 16777216;
+            self.maxDepth = 256;
+            self.maxStringLength = 1048576;
+            self.maxItems = 1000000;
+        }
+
+        public DataLimits(int maxBytes, int maxDepth, int maxStringLength, int maxItems) {
+            self.maxBytes = maxBytes;
+            self.maxDepth = maxDepth;
+            self.maxStringLength = maxStringLength;
+            self.maxItems = maxItems;
+        }
+    }
+
+    public class DataMember {
+        public std::String name;
+        public DataValue value;
+
+        public DataMember(std::String name, DataValue value) {
+            self.name = name;
+            self.value = value;
+        }
+    }
+
+    public class DataValue {
+        public DataKind kind;
+        public bool boolValue;
+        public int intValue;
+        public float floatValue;
+        public std::String text;
+        public std::Vector<DataValue> items;
+        public std::Vector<DataMember> members;
+        public std::String dateTimeText;
+
+        public DataValue() {
+            self.kind = DataKind.Null;
+            self.boolValue = false;
+            self.intValue = 0;
+            self.floatValue = 0.0;
+            self.text = new std::String();
+            self.items = new std::Vector<DataValue>();
+            self.members = new std::Vector<DataMember>();
+            self.dateTimeText = new std::String();
+        }
+
+        public static DataValue nullValue() {
+            return new DataValue();
+        }
+
+        public static DataValue ofBool(bool value) {
+            DataValue result = new DataValue();
+            result.kind = DataKind.Bool;
+            result.boolValue = value;
+            return result;
+        }
+
+        public static DataValue ofInt(int value) {
+            DataValue result = new DataValue();
+            result.kind = DataKind.Int;
+            result.intValue = value;
+            return result;
+        }
+
+        public static DataValue ofFloat(float value) {
+            DataValue result = new DataValue();
+            result.kind = DataKind.Float;
+            result.floatValue = value;
+            return result;
+        }
+
+        public static DataValue ofString(std::String value) {
+            DataValue result = new DataValue();
+            result.kind = DataKind.String;
+            result.text = value;
+            return result;
+        }
+
+        public static DataValue ofChars(char[] value) {
+            return DataValue.ofString(new std::String(value));
+        }
+
+        public static DataValue ofArray() {
+            DataValue result = new DataValue();
+            result.kind = DataKind.Array;
+            return result;
+        }
+
+        public static DataValue ofObject() {
+            DataValue result = new DataValue();
+            result.kind = DataKind.Object;
+            return result;
+        }
+
+        public static DataValue ofDateTime(std::String value) {
+            DataValue result = new DataValue();
+            result.kind = DataKind.DateTime;
+            result.dateTimeText = value;
+            return result;
+        }
+
+        public bool isNull() {
+            return self.kind == DataKind.Null;
+        }
+
+        public bool isBool() {
+            return self.kind == DataKind.Bool;
+        }
+
+        public bool isInt() {
+            return self.kind == DataKind.Int;
+        }
+
+        public bool isFloat() {
+            return self.kind == DataKind.Float;
+        }
+
+        public bool isNumber() {
+            return self.kind == DataKind.Int || self.kind == DataKind.Float;
+        }
+
+        public bool isString() {
+            return self.kind == DataKind.String;
+        }
+
+        public bool isArray() {
+            return self.kind == DataKind.Array;
+        }
+
+        public bool isObject() {
+            return self.kind == DataKind.Object;
+        }
+
+        public bool isDateTime() {
+            return self.kind == DataKind.DateTime;
+        }
+
+        public bool asBool(bool fallback) {
+            if(self.kind == DataKind.Bool) {
+                return self.boolValue;
+            }
+            return fallback;
+        }
+
+        public int asInt(int fallback) {
+            if(self.kind == DataKind.Int) {
+                return self.intValue;
+            }
+            if(self.kind == DataKind.Float) {
+                return int(self.floatValue);
+            }
+            if(self.kind == DataKind.Bool) {
+                if(self.boolValue) {
+                    return 1;
+                }
+                return 0;
+            }
+            return fallback;
+        }
+
+        public float asFloat(float fallback) {
+            if(self.kind == DataKind.Float) {
+                return self.floatValue;
+            }
+            if(self.kind == DataKind.Int) {
+                return float(self.intValue);
+            }
+            return fallback;
+        }
+
+        public std::String asString(std::String fallback) {
+            if(self.kind == DataKind.String) {
+                return self.text;
+            }
+            if(self.kind == DataKind.DateTime) {
+                return self.dateTimeText;
+            }
+            return fallback;
+        }
+
+        public int length() {
+            if(self.kind == DataKind.Array) {
+                return self.items.getLength();
+            }
+            if(self.kind == DataKind.Object) {
+                return self.members.getLength();
+            }
+            if(self.kind == DataKind.String) {
+                return self.text.getLength();
+            }
+            return 0;
+        }
+
+        public DataValue? at(int index) {
+            if(self.kind != DataKind.Array) {
+                return null;
+            }
+            if(index < 0 || index >= self.items.getLength()) {
+                return null;
+            }
+            return self.items.get(index);
+        }
+
+        public bool has(std::String key) {
+            if(self.kind != DataKind.Object) {
+                return false;
+            }
+            for(int i = 0; i < self.members.getLength(); i++) {
+                DataMember member = self.members.get(i);
+                if(member.name.equals(key)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public DataValue? get(std::String key) {
+            if(self.kind != DataKind.Object) {
+                return null;
+            }
+            for(int i = 0; i < self.members.getLength(); i++) {
+                DataMember member = self.members.get(i);
+                if(member.name.equals(key)) {
+                    return member.value;
+                }
+            }
+            return null;
+        }
+
+        public DataValue? getChars(char[] key) {
+            return self.get(new std::String(key));
+        }
+
+        public bool set(std::String key, DataValue value) {
+            if(self.kind != DataKind.Object) {
+                return false;
+            }
+            for(int i = 0; i < self.members.getLength(); i++) {
+                DataMember member = self.members.get(i);
+                if(member.name.equals(key)) {
+                    member.value = value;
+                    return true;
+                }
+            }
+            self.members.add(new DataMember(key, value));
+            return true;
+        }
+
+        public bool push(DataValue value) {
+            if(self.kind != DataKind.Array) {
+                return false;
+            }
+            self.items.add(value);
+            return true;
+        }
+
+        public bool remove(std::String key) {
+            if(self.kind != DataKind.Object) {
+                return false;
+            }
+            for(int i = 0; i < self.members.getLength(); i++) {
+                DataMember member = self.members.get(i);
+                if(member.name.equals(key)) {
+                    return self.members.remove(member);
+                }
+            }
+            return false;
+        }
+    }
+
+    public interface DataCodec {
+        public std::String formatName();
+        public DataValue? parseText(std::String text);
+        public std::String writeText(DataValue value);
+        public std::String writePretty(DataValue value);
+        public DataError? lastError();
+    }
+
+    public class BaseCodec implements DataCodec {
+        protected DataError? error;
+
+        public BaseCodec() {
+            self.error = null;
+        }
+
+        public std::String formatName() {
+            return new std::String("data");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return null;
+        }
+
+        public std::String writeText(DataValue value) {
+            return new std::String();
+        }
+
+        public std::String writePretty(DataValue value) {
+            return self.writeText(value);
+        }
+
+        public DataError? lastError() {
+            return self.error;
+        }
+
+        protected void fail(
+            DataErrorKind kind,
+            std::String message,
+            int offset,
+            int line,
+            int column
+        ) {
+            self.error = new DataError(kind, message, offset, line, column);
+        }
+
+        protected void clearError() {
+            self.error = null;
+        }
+    }
+
+    public class TextScanner {
+        public char[] text;
+        public int index;
+        public int line;
+        public int column;
+        public int length;
+        public DataLimits limits;
+
+        public TextScanner(char[] text, DataLimits limits) {
+            self.text = text;
+            self.index = 0;
+            self.line = 1;
+            self.column = 1;
+            self.length = text.len;
+            self.limits = limits;
+        }
+
+        public bool eof() {
+            return self.index >= self.length;
+        }
+
+        public char peek() {
+            if(self.index >= self.length) {
+                return '\0';
+            }
+            return self.text[self.index];
+        }
+
+        public char peekAt(int offset) {
+            int target = self.index + offset;
+            if(target < 0 || target >= self.length) {
+                return '\0';
+            }
+            return self.text[target];
+        }
+
+        public char advance() {
+            if(self.index >= self.length) {
+                return '\0';
+            }
+            char value = self.text[self.index];
+            self.index++;
+            if(value == '\n') {
+                self.line++;
+                self.column = 1;
+            } else {
+                self.column++;
+            }
+            return value;
+        }
+
+        public bool match(char value) {
+            if(self.peek() == value) {
+                self.advance();
+                return true;
+            }
+            return false;
+        }
+
+        public bool startsWith(char[] value) {
+            if(self.index + value.len > self.length) {
+                return false;
+            }
+            for(int i = 0; i < value.len; i++) {
+                if(self.text[self.index + i] != value[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public bool matchString(char[] value) {
+            if(!self.startsWith(value)) {
+                return false;
+            }
+            for(int i = 0; i < value.len; i++) {
+                self.advance();
+            }
+            return true;
+        }
+
+        public void skipWhitespace() {
+            while(!self.eof()) {
+                char value = self.peek();
+                if(value == ' ' || value == '\t' || value == '\r' || value == '\n') {
+                    self.advance();
+                } else {
+                    return;
+                }
+            }
+        }
+
+        public bool skipLineComment() {
+            if(self.peek() != '/' || self.peekAt(1) != '/') {
+                return false;
+            }
+            self.advance();
+            self.advance();
+            while(!self.eof() && self.peek() != '\n') {
+                self.advance();
+            }
+            return true;
+        }
+
+        public bool skipBlockComment() {
+            if(self.peek() != '/' || self.peekAt(1) != '*') {
+                return false;
+            }
+            self.advance();
+            self.advance();
+            while(!self.eof()) {
+                if(self.peek() == '*' && self.peekAt(1) == '/') {
+                    self.advance();
+                    self.advance();
+                    return true;
+                }
+                self.advance();
+            }
+            return false;
+        }
+
+        public void skipWhitespaceAndComments() {
+            for(;;) {
+                self.skipWhitespace();
+                if(self.skipLineComment()) {
+                    continue;
+                }
+                if(self.skipBlockComment()) {
+                    continue;
+                }
+                return;
+            }
+        }
+    }
+
+    public class TextBuilder {
+        private std::Vector<char> chars;
+
+        public TextBuilder() {
+            self.chars = new std::Vector<char>();
+        }
+
+        public int getLength() {
+            return self.chars.getLength();
+        }
+
+        public void append(char value) {
+            self.chars.add(value);
+        }
+
+        public void appendChars(char[] value) {
+            for(int i = 0; i < value.len; i++) {
+                self.chars.add(value[i]);
+            }
+        }
+
+        public void appendString(std::String value) {
+            for(int i = 0; i < value.getLength(); i++) {
+                self.chars.add(value.charAt(i));
+            }
+        }
+
+        public void appendInt(int value) {
+            self.appendString(String.format("%d", value));
+        }
+
+        public void appendFloat(float value) {
+            self.appendString(String.format("%f", value));
+        }
+
+        public char[] toArray() {
+            return self.chars.toArray();
+        }
+
+        public std::String toString() {
+            return new std::String(self.chars.toArray());
+        }
+    }
+
+    public enum DataFormat {
+        Json,
+        Jsonc,
+        Json5,
+        Ndjson,
+        Yaml,
+        Toml,
+        Xml,
+        Hcl,
+        Csv,
+        Tsv,
+        Ini,
+        Env,
+        Properties,
+        Unknown
+    }
+}

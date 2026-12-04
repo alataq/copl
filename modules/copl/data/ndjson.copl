@@ -1,0 +1,123 @@
+import copl.data;
+import copl.data.json;
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public class Ndjson extends BaseCodec {
+        public Ndjson() {
+            super();
+        }
+
+        public std::String formatName() {
+            return new std::String("ndjson");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return self.parseLines(text.toArray(), new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text) {
+            return self.parseLines(text, new DataLimits());
+        }
+
+        public DataValue? parseLines(char[] text, DataLimits limits) {
+            self.clearError();
+            if(text.len > limits.maxBytes) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("input exceeds the maximum size"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            DataValue result = DataValue.ofArray();
+            Json json = new Json();
+            int start = 0;
+            int line = 1;
+            for(int i = 0; i <= text.len; i++) {
+                if(i < text.len && text[i] != '\n') {
+                    continue;
+                }
+                int end = i;
+                if(end > start && text[end - 1] == '\r') {
+                    end--;
+                }
+                if(end > start) {
+                    char[end - start] lineText = [...0];
+                    for(int j = 0; j < end - start; j++) {
+                        lineText[j] = text[start + j];
+                    }
+                    DataValue? value = json.parseChars(lineText, limits);
+                    if(value == null) {
+                        DataError? source = json.lastError();
+                        if(source == null) {
+                            self.fail(
+                                DataErrorKind.InvalidSyntax,
+                                new std::String("invalid JSON line"),
+                                start,
+                                line,
+                                1
+                            );
+                        } else {
+                            DataError detail = source;
+                            self.fail(
+                                detail.kind,
+                                detail.message,
+                                start + detail.offset,
+                                line,
+                                detail.column
+                            );
+                        }
+                        return null;
+                    }
+                    result.items.add(value);
+                    if(result.items.getLength() > limits.maxItems) {
+                        self.fail(
+                            DataErrorKind.SizeLimit,
+                            new std::String("too many JSON lines"),
+                            start,
+                            line,
+                            1
+                        );
+                        return null;
+                    }
+                }
+                start = i + 1;
+                line++;
+            }
+            return result;
+        }
+
+        public std::String writeText(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            Json json = new Json();
+            if(value.kind == DataKind.Array) {
+                for(int i = 0; i < value.items.getLength(); i++) {
+                    builder.appendString(json.writeText(value.items.get(i)));
+                    builder.append('\n');
+                }
+                return builder.toString();
+            }
+            builder.appendString(json.writeText(value));
+            builder.append('\n');
+            return builder.toString();
+        }
+
+        public std::String writePretty(DataValue value) {
+            return self.writeText(value);
+        }
+
+        public static DataValue? fromText(std::String text) {
+            Ndjson codec = new Ndjson();
+            return codec.parseText(text);
+        }
+
+        public static std::String toText(DataValue value) {
+            Ndjson codec = new Ndjson();
+            return codec.writeText(value);
+        }
+    }
+}

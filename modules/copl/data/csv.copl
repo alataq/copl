@@ -1,0 +1,311 @@
+import copl.data;
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public class CsvOptions {
+        public char delimiter;
+        public char quote;
+        public bool hasHeader;
+        public bool trimFields;
+        public bool allowComments;
+        public char comment;
+
+        public CsvOptions() {
+            self.delimiter = ',';
+            self.quote = '"';
+            self.hasHeader = false;
+            self.trimFields = false;
+            self.allowComments = false;
+            self.comment = '#';
+        }
+    }
+
+    public class Csv extends BaseCodec {
+        protected CsvOptions options;
+
+        public Csv() {
+            super();
+            self.options = new CsvOptions();
+        }
+
+        public Csv(CsvOptions options) {
+            super();
+            self.options = options;
+        }
+
+        public std::String formatName() {
+            return new std::String("csv");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return self.parseChars(text.toArray(), new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text) {
+            return self.parseChars(text, new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text, DataLimits limits) {
+            self.clearError();
+            if(text.len > limits.maxBytes) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("input exceeds the maximum size"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            DataValue rows = DataValue.ofArray();
+            DataValue row = DataValue.ofArray();
+            TextBuilder field = new TextBuilder();
+            bool inQuotes = false;
+            bool rowHasData = false;
+            for(int i = 0; i < text.len; i++) {
+                char current = text[i];
+                if(inQuotes) {
+                    if(current == self.options.quote) {
+                        if(i + 1 < text.len && text[i + 1] == self.options.quote) {
+                            field.append(self.options.quote);
+                            i++;
+                        } else {
+                            inQuotes = false;
+                        }
+                    } else {
+                        field.append(current);
+                    }
+                    continue;
+                }
+                if(self.options.quote != '\0' && current == self.options.quote) {
+                    inQuotes = true;
+                    rowHasData = true;
+                    continue;
+                }
+                if(
+                    self.options.allowComments && current == self.options.comment &&
+                    field.getLength() == 0 && row.items.getLength() == 0
+                ) {
+                    while(i < text.len && text[i] != '\n') {
+                        i++;
+                    }
+                    continue;
+                }
+                if(current == self.options.delimiter) {
+                    self.addField(row, field);
+                    field = new TextBuilder();
+                    rowHasData = true;
+                    continue;
+                }
+                if(current == '\n' || current == '\r') {
+                    self.addField(row, field);
+                    field = new TextBuilder();
+                    if(rowHasData || row.items.getLength() > 0) {
+                        rows.items.add(row);
+                    }
+                    row = DataValue.ofArray();
+                    rowHasData = false;
+                    if(current == '\r' && i + 1 < text.len && text[i + 1] == '\n') {
+                        i++;
+                    }
+                    continue;
+                }
+                field.append(current);
+                rowHasData = true;
+            }
+            if(rowHasData || field.getLength() > 0 || row.items.getLength() > 0) {
+                self.addField(row, field);
+                rows.items.add(row);
+            }
+            if(rows.items.getLength() > limits.maxItems) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("too many rows"),
+                    0,
+                    0,
+                    0
+                );
+                return null;
+            }
+            if(!self.options.hasHeader || rows.items.getLength() == 0) {
+                return rows;
+            }
+            DataValue header = rows.items.get(0);
+            DataValue result = DataValue.ofArray();
+            for(int i = 1; i < rows.items.getLength(); i++) {
+                DataValue source = rows.items.get(i);
+                DataValue object = DataValue.ofObject();
+                for(int j = 0; j < header.items.getLength(); j++) {
+                    DataValue nameValue = header.items.get(j);
+                    std::String name = nameValue.asString(new std::String());
+                    DataValue cell = DataValue.ofString(new std::String());
+                    if(j < source.items.getLength()) {
+                        cell = source.items.get(j);
+                    }
+                    object.set(name, cell);
+                }
+                result.items.add(object);
+            }
+            return result;
+        }
+
+        protected void addField(DataValue row, TextBuilder field) {
+            std::String value = field.toString();
+            if(self.options.trimFields) {
+                value = self.trim(value);
+            }
+            row.items.add(DataValue.ofString(value));
+        }
+
+        public std::String writeText(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            DataValue rows = value;
+            if(value.kind != DataKind.Array) {
+                rows = DataValue.ofArray();
+                rows.items.add(value);
+            }
+            if(rows.items.getLength() == 0) {
+                return builder.toString();
+            }
+            DataValue first = rows.items.get(0);
+            bool objects = first.isObject();
+            if(objects) {
+                DataValue header = first;
+                if(self.options.hasHeader) {
+                    for(int j = 0; j < header.members.getLength(); j++) {
+                        if(j > 0) {
+                            builder.append(self.options.delimiter);
+                        }
+                        builder.appendString(self.encodeField(header.members.get(j).name));
+                    }
+                    builder.append('\n');
+                }
+                for(int i = 0; i < rows.items.getLength(); i++) {
+                    DataValue object = rows.items.get(i);
+                    if(!object.isObject()) {
+                        continue;
+                    }
+                    for(int j = 0; j < header.members.getLength(); j++) {
+                        if(j > 0) {
+                            builder.append(self.options.delimiter);
+                        }
+                        DataValue? cell = object.get(header.members.get(j).name);
+                        if(cell == null) {
+                            builder.appendString(self.encodeField(new std::String()));
+                        } else {
+                            DataValue found = cell;
+                            builder.appendString(self.encodeField(self.cellText(found)));
+                        }
+                    }
+                    builder.append('\n');
+                }
+                return builder.toString();
+            }
+            for(int i = 0; i < rows.items.getLength(); i++) {
+                DataValue row = rows.items.get(i);
+                if(row.kind == DataKind.Array) {
+                    for(int j = 0; j < row.items.getLength(); j++) {
+                        if(j > 0) {
+                            builder.append(self.options.delimiter);
+                        }
+                        builder.appendString(self.encodeField(self.cellText(row.items.get(j))));
+                    }
+                } else {
+                    builder.appendString(self.encodeField(self.cellText(row)));
+                }
+                builder.append('\n');
+            }
+            return builder.toString();
+        }
+
+        public std::String writePretty(DataValue value) {
+            return self.writeText(value);
+        }
+
+        protected std::String encodeField(std::String value) {
+            if(self.options.quote == '\0') {
+                return value;
+            }
+            bool needsQuote = false;
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(
+                    current == self.options.delimiter || current == self.options.quote ||
+                    current == '\n' || current == '\r'
+                ) {
+                    needsQuote = true;
+                    break;
+                }
+            }
+            if(!needsQuote) {
+                return value;
+            }
+            TextBuilder builder = new TextBuilder();
+            builder.append(self.options.quote);
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current == self.options.quote) {
+                    builder.append(self.options.quote);
+                }
+                builder.append(current);
+            }
+            builder.append(self.options.quote);
+            return builder.toString();
+        }
+
+        protected std::String cellText(DataValue value) {
+            if(value.kind == DataKind.String) {
+                return value.text;
+            }
+            if(value.kind == DataKind.Int) {
+                return String.format("%d", value.intValue);
+            }
+            if(value.kind == DataKind.Float) {
+                return String.format("%f", value.floatValue);
+            }
+            if(value.kind == DataKind.Bool) {
+                if(value.boolValue) {
+                    return new std::String("true");
+                }
+                return new std::String("false");
+            }
+            if(value.kind == DataKind.DateTime) {
+                return value.dateTimeText;
+            }
+            return new std::String();
+        }
+
+        protected std::String trim(std::String value) {
+            int start = 0;
+            int end = value.getLength();
+            while(start < end) {
+                char current = value.charAt(start);
+                if(current == ' ' || current == '\t' || current == '\r' || current == '\n') {
+                    start++;
+                } else {
+                    break;
+                }
+            }
+            while(end > start) {
+                char current = value.charAt(end - 1);
+                if(current == ' ' || current == '\t' || current == '\r' || current == '\n') {
+                    end--;
+                } else {
+                    break;
+                }
+            }
+            return value.substring(start, end);
+        }
+
+        public static DataValue? fromText(std::String text) {
+            Csv csv = new Csv();
+            return csv.parseText(text);
+        }
+
+        public static std::String toText(DataValue value) {
+            Csv csv = new Csv();
+            return csv.writeText(value);
+        }
+    }
+}

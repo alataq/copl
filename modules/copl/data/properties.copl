@@ -1,0 +1,62 @@
+import copl.data;
+import copl.data.ini;
+import copl.string;
+
+namespace data {
+    public class Properties extends Ini {
+        public Properties() {
+            super();
+            self.options.allowSections = false;
+            self.options.allowSemicolonComments = false;
+            self.options.allowColonSeparator = true;
+            self.options.allowEqualsSeparator = true;
+            self.options.allowLineContinuation = true;
+            self.options.allowEscapes = true;
+        }
+
+        public std::String formatName() {
+            return new std::String("properties");
+        }
+
+        protected void writePair(TextBuilder builder, std::String key, DataValue value) {
+            builder.appendString(self.escapeKey(key));
+            builder.append('=');
+            builder.appendString(self.escapeValue(self.valueText(value)));
+            builder.append('\n');
+        }
+
+        protected std::String escapeKey(std::String key) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < key.getLength(); i++) {
+                char current = key.charAt(i);
+                if(
+                    current == '\\' || current == '=' || current == ':' ||
+                    current == '#' || current == '!' || current == ' '
+                ) {
+                    builder.append('\\');
+                }
+                builder.append(current);
+            }
+            return builder.toString();
+        }
+
+        protected std::String escapeValue(std::String value) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current == '\\') {
+                    builder.appendChars("\\\\");
+                } else if(current == '\n') {
+                    builder.appendChars("\\n");
+                } else if(current == '\r') {
+                    builder.appendChars("\\r");
+                } else if(current == '\t') {
+                    builder.appendChars("\\t");
+                } else {
+                    builder.append(current);
+                }
+            }
+            return builder.toString();
+        }
+    }
+}

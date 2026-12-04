@@ -1,0 +1,890 @@
+import copl.data;
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public class JsonOptions {
+        public bool allowComments;
+        public bool allowTrailingCommas;
+        public bool allowUnquotedKeys;
+        public bool allowSingleQuotes;
+        public bool allowSpecialNumbers;
+        public bool allowHexNumbers;
+
+        public JsonOptions() {
+            self.allowComments = false;
+            self.allowTrailingCommas = false;
+            self.allowUnquotedKeys = false;
+            self.allowSingleQuotes = false;
+            self.allowSpecialNumbers = false;
+            self.allowHexNumbers = false;
+        }
+    }
+
+    public class Json extends BaseCodec {
+        protected JsonOptions options;
+
+        public Json() {
+            super();
+            self.options = new JsonOptions();
+        }
+
+        public Json(JsonOptions options) {
+            super();
+            self.options = options;
+        }
+
+        public std::String formatName() {
+            return new std::String("json");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return self.parseChars(text.toArray(), new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text) {
+            return self.parseChars(text, new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text, DataLimits limits) {
+            self.clearError();
+            if(text.len > limits.maxBytes) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("input exceeds the maximum size"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            TextScanner scanner = new TextScanner(text, limits);
+            DataValue? value = self.parseValue(scanner, 0);
+            if(value == null) {
+                return null;
+            }
+            self.skip(scanner);
+            if(self.error != null) {
+                return null;
+            }
+            if(!scanner.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedToken,
+                    new std::String("unexpected trailing input"),
+                    scanner.index,
+                    scanner.line,
+                    scanner.column
+                );
+                return null;
+            }
+            return value;
+        }
+
+        public std::String writeText(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            self.writeValue(builder, value, false, 0);
+            return builder.toString();
+        }
+
+        public std::String writePretty(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            self.writeValue(builder, value, true, 0);
+            return builder.toString();
+        }
+
+        protected void skip(TextScanner scanner) {
+            for(;;) {
+                scanner.skipWhitespace();
+                if(!self.options.allowComments) {
+                    return;
+                }
+                if(scanner.peek() == '/' && scanner.peekAt(1) == '/') {
+                    scanner.skipLineComment();
+                    continue;
+                }
+                if(scanner.peek() == '/' && scanner.peekAt(1) == '*') {
+                    if(!scanner.skipBlockComment()) {
+                        self.fail(
+                            DataErrorKind.UnexpectedEnd,
+                            new std::String("unterminated block comment"),
+                            scanner.index,
+                            scanner.line,
+                            scanner.column
+                        );
+                        return;
+                    }
+                    continue;
+                }
+                return;
+            }
+        }
+
+        protected DataValue? parseValue(TextScanner scanner, int depth) {
+            if(depth > scanner.limits.maxDepth) {
+                self.fail(
+                    DataErrorKind.DepthLimit,
+                    new std::String("maximum nesting depth exceeded"),
+                    scanner.index,
+                    scanner.line,
+                    scanner.column
+                );
+                return null;
+            }
+            self.skip(scanner);
+            if(self.error != null) {
+                return null;
+            }
+            if(scanner.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedEnd,
+                    new std::String("unexpected end of input"),
+                    scanner.index,
+                    scanner.line,
+                    scanner.column
+                );
+                return null;
+            }
+            char value = scanner.peek();
+            if(value == '{') {
+                return self.parseObject(scanner, depth);
+            }
+            if(value == '[') {
+                return self.parseArray(scanner, depth);
+            }
+            if(value == '"') {
+                return self.parseString(scanner, '"');
+            }
+            if(self.options.allowSingleQuotes && value == '\'') {
+                return self.parseString(scanner, '\'');
+            }
+            if(value == '-' || (value >= '0' && value <= '9')) {
+                return self.parseNumber(scanner);
+            }
+            if(scanner.matchString("true")) {
+                return DataValue.ofBool(true);
+            }
+            if(scanner.matchString("false")) {
+                return DataValue.ofBool(false);
+            }
+            if(scanner.matchString("null")) {
+                return DataValue.nullValue();
+            }
+            if(self.options.allowSpecialNumbers) {
+                if(scanner.matchString("Infinity")) {
+                    return DataValue.ofFloat(1.0 / 0.0);
+                }
+                if(scanner.matchString("NaN")) {
+                    return DataValue.ofFloat(0.0 / 0.0);
+                }
+            }
+            self.fail(
+                DataErrorKind.UnexpectedToken,
+                new std::String("unexpected token"),
+                scanner.index,
+                scanner.line,
+                scanner.column
+            );
+            return null;
+        }
+
+        protected DataValue? parseObject(TextScanner scanner, int depth) {
+            scanner.advance();
+            DataValue result = DataValue.ofObject();
+            self.skip(scanner);
+            if(scanner.match('}')) {
+                return result;
+            }
+            for(;;) {
+                self.skip(scanner);
+                if(self.error != null) {
+                    return null;
+                }
+                if(scanner.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated object"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                std::String key;
+                char keyChar = scanner.peek();
+                if(keyChar == '"' || (self.options.allowSingleQuotes && keyChar == '\'')) {
+                    DataValue? keyValue = self.parseString(scanner, keyChar);
+                    if(keyValue == null) {
+                        return null;
+                    }
+                    key = keyValue.text;
+                } else if(self.options.allowUnquotedKeys) {
+                    key = self.parseIdentifier(scanner);
+                    if(key.getLength() == 0) {
+                        self.fail(
+                            DataErrorKind.UnexpectedToken,
+                            new std::String("expected an object key"),
+                            scanner.index,
+                            scanner.line,
+                            scanner.column
+                        );
+                        return null;
+                    }
+                } else {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected a quoted object key"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                self.skip(scanner);
+                if(!scanner.match(':')) {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected ':' after object key"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                DataValue? value = self.parseValue(scanner, depth + 1);
+                if(value == null) {
+                    return null;
+                }
+                if(result.has(key)) {
+                    self.fail(
+                        DataErrorKind.DuplicateKey,
+                        new std::String("duplicate object key"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                result.set(key, value);
+                if(result.members.getLength() > scanner.limits.maxItems) {
+                    self.fail(
+                        DataErrorKind.SizeLimit,
+                        new std::String("object has too many members"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                self.skip(scanner);
+                if(scanner.match('}')) {
+                    return result;
+                }
+                if(!scanner.match(',')) {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected ',' or '}' in object"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                self.skip(scanner);
+                if(self.options.allowTrailingCommas && scanner.peek() == '}') {
+                    scanner.advance();
+                    return result;
+                }
+            }
+            return null;
+        }
+
+        protected DataValue? parseArray(TextScanner scanner, int depth) {
+            scanner.advance();
+            DataValue result = DataValue.ofArray();
+            self.skip(scanner);
+            if(scanner.match(']')) {
+                return result;
+            }
+            for(;;) {
+                DataValue? value = self.parseValue(scanner, depth + 1);
+                if(value == null) {
+                    return null;
+                }
+                result.items.add(value);
+                if(result.items.getLength() > scanner.limits.maxItems) {
+                    self.fail(
+                        DataErrorKind.SizeLimit,
+                        new std::String("array has too many elements"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                self.skip(scanner);
+                if(scanner.match(']')) {
+                    return result;
+                }
+                if(!scanner.match(',')) {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("expected ',' or ']' in array"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                self.skip(scanner);
+                if(self.options.allowTrailingCommas && scanner.peek() == ']') {
+                    scanner.advance();
+                    return result;
+                }
+            }
+            return null;
+        }
+
+        protected DataValue? parseString(TextScanner scanner, char quote) {
+            scanner.advance();
+            TextBuilder builder = new TextBuilder();
+            while(!scanner.eof()) {
+                char value = scanner.advance();
+                if(value == quote) {
+                    if(builder.getLength() > scanner.limits.maxStringLength) {
+                        self.fail(
+                            DataErrorKind.SizeLimit,
+                            new std::String("string exceeds the maximum length"),
+                            scanner.index,
+                            scanner.line,
+                            scanner.column
+                        );
+                        return null;
+                    }
+                    return DataValue.ofString(builder.toString());
+                }
+                if(value == '\\') {
+                    if(scanner.eof()) {
+                        self.fail(
+                            DataErrorKind.UnexpectedEnd,
+                            new std::String("unterminated escape sequence"),
+                            scanner.index,
+                            scanner.line,
+                            scanner.column
+                        );
+                        return null;
+                    }
+                    char escaped = scanner.advance();
+                    if(escaped == '"' || escaped == '\'' || escaped == '\\' || escaped == '/') {
+                        builder.append(escaped);
+                    } else if(escaped == 'b') {
+                        builder.append(char(8));
+                    } else if(escaped == 'f') {
+                        builder.append(char(12));
+                    } else if(escaped == 'n') {
+                        builder.append(char(10));
+                    } else if(escaped == 'r') {
+                        builder.append(char(13));
+                    } else if(escaped == 't') {
+                        builder.append(char(9));
+                    } else if(escaped == 'u') {
+                        int code = self.parseHex4(scanner);
+                        if(code < 0) {
+                            return null;
+                        }
+                        if(code >= 55296 && code <= 56319) {
+                            if(!scanner.match('\\') || !scanner.match('u')) {
+                                self.fail(
+                                    DataErrorKind.InvalidEscape,
+                                    new std::String("missing low surrogate"),
+                                    scanner.index,
+                                    scanner.line,
+                                    scanner.column
+                                );
+                                return null;
+                            }
+                            int low = self.parseHex4(scanner);
+                            if(low < 56320 || low > 57343) {
+                                self.fail(
+                                    DataErrorKind.InvalidEscape,
+                                    new std::String("invalid low surrogate"),
+                                    scanner.index,
+                                    scanner.line,
+                                    scanner.column
+                                );
+                                return null;
+                            }
+                            code = 65536 + ((code - 55296) * 1024) + (low - 56320);
+                        }
+                        self.appendUtf8(builder, code);
+                    } else if(self.options.allowHexNumbers && escaped == 'x') {
+                        int code = self.parseHex2(scanner);
+                        if(code < 0) {
+                            return null;
+                        }
+                        builder.append(char(code));
+                    } else if(escaped == '\n') {
+                        if(!self.options.allowSingleQuotes) {
+                            self.fail(
+                                DataErrorKind.InvalidEscape,
+                                new std::String("invalid escape sequence"),
+                                scanner.index,
+                                scanner.line,
+                                scanner.column
+                            );
+                            return null;
+                        }
+                    } else {
+                        self.fail(
+                            DataErrorKind.InvalidEscape,
+                            new std::String("invalid escape sequence"),
+                            scanner.index,
+                            scanner.line,
+                            scanner.column
+                        );
+                        return null;
+                    }
+                } else {
+                    if(value == '\n') {
+                        self.fail(
+                            DataErrorKind.InvalidSyntax,
+                            new std::String("unterminated string"),
+                            scanner.index,
+                            scanner.line,
+                            scanner.column
+                        );
+                        return null;
+                    }
+                    builder.append(value);
+                }
+            }
+            self.fail(
+                DataErrorKind.UnexpectedEnd,
+                new std::String("unterminated string"),
+                scanner.index,
+                scanner.line,
+                scanner.column
+            );
+            return null;
+        }
+
+        protected int parseHex4(TextScanner scanner) {
+            int value = 0;
+            for(int i = 0; i < 4; i++) {
+                int digit = self.hexDigit(scanner);
+                if(digit < 0) {
+                    self.fail(
+                        DataErrorKind.InvalidEscape,
+                        new std::String("expected four hexadecimal digits"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return -1;
+                }
+                value = value * 16 + digit;
+            }
+            return value;
+        }
+
+        protected int parseHex2(TextScanner scanner) {
+            int value = 0;
+            for(int i = 0; i < 2; i++) {
+                int digit = self.hexDigit(scanner);
+                if(digit < 0) {
+                    self.fail(
+                        DataErrorKind.InvalidEscape,
+                        new std::String("expected two hexadecimal digits"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return -1;
+                }
+                value = value * 16 + digit;
+            }
+            return value;
+        }
+
+        protected int hexDigit(TextScanner scanner) {
+            if(scanner.eof()) {
+                return -1;
+            }
+            char value = scanner.peek();
+            if(value >= '0' && value <= '9') {
+                scanner.advance();
+                return int(value - '0');
+            }
+            if(value >= 'a' && value <= 'f') {
+                scanner.advance();
+                return 10 + int(value - 'a');
+            }
+            if(value >= 'A' && value <= 'F') {
+                scanner.advance();
+                return 10 + int(value - 'A');
+            }
+            return -1;
+        }
+
+        protected void appendUtf8(TextBuilder builder, int code) {
+            if(code <= 127) {
+                builder.append(char(code));
+            } else if(code <= 2047) {
+                builder.append(char(192 + (code / 64)));
+                builder.append(char(128 + (code % 64)));
+            } else if(code <= 65535) {
+                builder.append(char(224 + (code / 4096)));
+                builder.append(char(128 + ((code / 64) % 64)));
+                builder.append(char(128 + (code % 64)));
+            } else {
+                builder.append(char(240 + (code / 262144)));
+                builder.append(char(128 + ((code / 4096) % 64)));
+                builder.append(char(128 + ((code / 64) % 64)));
+                builder.append(char(128 + (code % 64)));
+            }
+        }
+
+        protected DataValue? parseNumber(TextScanner scanner) {
+            bool negative = false;
+            if(scanner.match('-')) {
+                negative = true;
+            }
+            if(self.options.allowHexNumbers && scanner.peek() == '0' && (scanner.peekAt(1) == 'x' || scanner.peekAt(1) == 'X')) {
+                scanner.advance();
+                scanner.advance();
+                int value = 0;
+                int digits = 0;
+                while(!scanner.eof()) {
+                    int digit = self.hexDigit(scanner);
+                    if(digit < 0) {
+                        break;
+                    }
+                    value = value * 16 + digit;
+                    digits++;
+                }
+                if(digits == 0) {
+                    self.fail(
+                        DataErrorKind.InvalidNumber,
+                        new std::String("expected hexadecimal digits"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                if(negative) {
+                    value = -value;
+                }
+                return DataValue.ofInt(value);
+            }
+            if(self.options.allowSpecialNumbers) {
+                if(scanner.matchString("Infinity")) {
+                    if(negative) {
+                        return DataValue.ofFloat(-1.0 / 0.0);
+                    }
+                    return DataValue.ofFloat(1.0 / 0.0);
+                }
+                if(scanner.matchString("NaN")) {
+                    return DataValue.ofFloat(0.0 / 0.0);
+                }
+            }
+            int intValue = 0;
+            bool isFloat = false;
+            int digits = 0;
+            while(!scanner.eof()) {
+                char value = scanner.peek();
+                if(value < '0' || value > '9') {
+                    break;
+                }
+                intValue = intValue * 10 + int(value - '0');
+                scanner.advance();
+                digits++;
+            }
+            if(digits == 0) {
+                self.fail(
+                    DataErrorKind.InvalidNumber,
+                    new std::String("expected a number"),
+                    scanner.index,
+                    scanner.line,
+                    scanner.column
+                );
+                return null;
+            }
+            float floatValue = float(intValue);
+            if(scanner.peek() == '.') {
+                isFloat = true;
+                scanner.advance();
+                float place = 0.1;
+                int fractionDigits = 0;
+                while(!scanner.eof()) {
+                    char value = scanner.peek();
+                    if(value < '0' || value > '9') {
+                        break;
+                    }
+                    floatValue = floatValue + float(int(value - '0')) * place;
+                    place = place / 10.0;
+                    scanner.advance();
+                    fractionDigits++;
+                }
+                if(fractionDigits == 0) {
+                    self.fail(
+                        DataErrorKind.InvalidNumber,
+                        new std::String("expected digits after decimal point"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+            }
+            if(scanner.peek() == 'e' || scanner.peek() == 'E') {
+                isFloat = true;
+                scanner.advance();
+                bool exponentNegative = false;
+                if(scanner.peek() == '+' || scanner.peek() == '-') {
+                    exponentNegative = scanner.peek() == '-';
+                    scanner.advance();
+                }
+                int exponent = 0;
+                int exponentDigits = 0;
+                while(!scanner.eof()) {
+                    char value = scanner.peek();
+                    if(value < '0' || value > '9') {
+                        break;
+                    }
+                    exponent = exponent * 10 + int(value - '0');
+                    scanner.advance();
+                    exponentDigits++;
+                }
+                if(exponentDigits == 0) {
+                    self.fail(
+                        DataErrorKind.InvalidNumber,
+                        new std::String("expected exponent digits"),
+                        scanner.index,
+                        scanner.line,
+                        scanner.column
+                    );
+                    return null;
+                }
+                if(exponentNegative) {
+                    for(int i = 0; i < exponent; i++) {
+                        floatValue = floatValue / 10.0;
+                    }
+                } else {
+                    for(int i = 0; i < exponent; i++) {
+                        floatValue = floatValue * 10.0;
+                    }
+                }
+            }
+            if(isFloat) {
+                if(negative) {
+                    floatValue = -floatValue;
+                }
+                return DataValue.ofFloat(floatValue);
+            }
+            if(negative) {
+                intValue = -intValue;
+            }
+            return DataValue.ofInt(intValue);
+        }
+
+        protected std::String parseIdentifier(TextScanner scanner) {
+            TextBuilder builder = new TextBuilder();
+            while(!scanner.eof()) {
+                char value = scanner.peek();
+                if(
+                    (value >= 'a' && value <= 'z') ||
+                    (value >= 'A' && value <= 'Z') ||
+                    (value >= '0' && value <= '9') ||
+                    value == '_' ||
+                    value == '$'
+                ) {
+                    builder.append(value);
+                    scanner.advance();
+                } else {
+                    break;
+                }
+            }
+            return builder.toString();
+        }
+
+        protected void writeValue(TextBuilder builder, DataValue value, bool pretty, int indent) {
+            if(value.kind == DataKind.Null) {
+                builder.appendChars("null");
+                return;
+            }
+            if(value.kind == DataKind.Bool) {
+                if(value.boolValue) {
+                    builder.appendChars("true");
+                } else {
+                    builder.appendChars("false");
+                }
+                return;
+            }
+            if(value.kind == DataKind.Int) {
+                builder.appendInt(value.intValue);
+                return;
+            }
+            if(value.kind == DataKind.Float) {
+                builder.appendFloat(value.floatValue);
+                return;
+            }
+            if(value.kind == DataKind.String || value.kind == DataKind.DateTime) {
+                std::String text = value.text;
+                if(value.kind == DataKind.DateTime) {
+                    text = value.dateTimeText;
+                }
+                self.writeString(builder, text);
+                return;
+            }
+            if(value.kind == DataKind.Array) {
+                builder.append('[');
+                if(value.items.getLength() > 0) {
+                    if(pretty) {
+                        builder.append('\n');
+                    }
+                    for(int i = 0; i < value.items.getLength(); i++) {
+                        if(i > 0) {
+                            builder.append(',');
+                            if(pretty) {
+                                builder.append('\n');
+                            }
+                        }
+                        if(pretty) {
+                            self.writeIndent(builder, indent + 1);
+                        }
+                        self.writeValue(builder, value.items.get(i), pretty, indent + 1);
+                    }
+                    if(pretty) {
+                        builder.append('\n');
+                        self.writeIndent(builder, indent);
+                    }
+                }
+                builder.append(']');
+                return;
+            }
+            if(value.kind == DataKind.Object) {
+                builder.append('{');
+                if(value.members.getLength() > 0) {
+                    if(pretty) {
+                        builder.append('\n');
+                    }
+                    for(int i = 0; i < value.members.getLength(); i++) {
+                        if(i > 0) {
+                            builder.append(',');
+                            if(pretty) {
+                                builder.append('\n');
+                            }
+                        }
+                        if(pretty) {
+                            self.writeIndent(builder, indent + 1);
+                        }
+                        DataMember member = value.members.get(i);
+                        self.writeString(builder, member.name);
+                        builder.append(':');
+                        if(pretty) {
+                            builder.append(' ');
+                        }
+                        self.writeValue(builder, member.value, pretty, indent + 1);
+                    }
+                    if(pretty) {
+                        builder.append('\n');
+                        self.writeIndent(builder, indent);
+                    }
+                }
+                builder.append('}');
+                return;
+            }
+            builder.appendChars("null");
+        }
+
+        protected void writeString(TextBuilder builder, std::String value) {
+            builder.append('"');
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current == '"') {
+                    builder.appendChars("\\\"");
+                } else if(current == '\\') {
+                    builder.appendChars("\\\\");
+                } else if(current == '\n') {
+                    builder.appendChars("\\n");
+                } else if(current == '\r') {
+                    builder.appendChars("\\r");
+                } else if(current == '\t') {
+                    builder.appendChars("\\t");
+                } else if(current == '\b') {
+                    builder.appendChars("\\b");
+                } else if(current == '\f') {
+                    builder.appendChars("\\f");
+                } else if(int(current) < 32) {
+                    builder.appendChars("\\u");
+                    self.writeHex4(builder, int(current));
+                } else {
+                    builder.append(current);
+                }
+            }
+            builder.append('"');
+        }
+
+        protected void writeHex4(TextBuilder builder, int value) {
+            char[] digits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+            builder.append(digits[(value / 4096) % 16]);
+            builder.append(digits[(value / 256) % 16]);
+            builder.append(digits[(value / 16) % 16]);
+            builder.append(digits[value % 16]);
+        }
+
+        protected void writeIndent(TextBuilder builder, int indent) {
+            for(int i = 0; i < indent; i++) {
+                builder.appendChars("  ");
+            }
+        }
+
+        public static DataValue? fromText(std::String text) {
+            Json json = new Json();
+            return json.parseText(text);
+        }
+
+        public static DataValue? fromChars(char[] text) {
+            Json json = new Json();
+            return json.parseChars(text);
+        }
+
+        public static std::String toText(DataValue value) {
+            Json json = new Json();
+            return json.writeText(value);
+        }
+
+        public static std::String toPrettyText(DataValue value) {
+            Json json = new Json();
+            return json.writePretty(value);
+        }
+    }
+
+    public class Jsonc extends Json {
+        public Jsonc() {
+            super();
+            self.options.allowComments = true;
+            self.options.allowTrailingCommas = true;
+        }
+
+        public std::String formatName() {
+            return new std::String("jsonc");
+        }
+    }
+
+    public class Json5 extends Json {
+        public Json5() {
+            super();
+            self.options.allowComments = true;
+            self.options.allowTrailingCommas = true;
+            self.options.allowUnquotedKeys = true;
+            self.options.allowSingleQuotes = true;
+            self.options.allowSpecialNumbers = true;
+            self.options.allowHexNumbers = true;
+        }
+
+        public std::String formatName() {
+            return new std::String("json5");
+        }
+    }
+}

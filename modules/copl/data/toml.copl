@@ -1,0 +1,1304 @@
+import copl.data;
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public class Toml extends BaseCodec {
+        private std::String inputText;
+        private int index;
+        private int line;
+        private int column;
+        private DataValue root;
+        private DataValue current;
+
+        public Toml() {
+            super();
+            self.index = 0;
+            self.line = 1;
+            self.column = 1;
+            self.inputText = new std::String();
+            self.root = DataValue.ofObject();
+            self.current = self.root;
+        }
+
+        public std::String formatName() {
+            return new std::String("toml");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return self.parseChars(text.toArray(), new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text) {
+            return self.parseChars(text, new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text, DataLimits limits) {
+            self.clearError();
+            if(text.len > limits.maxBytes) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("input exceeds the maximum size"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            self.inputText = new std::String(text);
+            self.index = 0;
+            self.line = 1;
+            self.column = 1;
+            self.root = DataValue.ofObject();
+            self.current = self.root;
+            while(true) {
+                self.skipBlank();
+                if(self.eof()) {
+                    break;
+                }
+                if(self.peek() == '[') {
+                    if(!self.parseTableHeader()) {
+                        return null;
+                    }
+                } else {
+                    if(!self.parseAssignment()) {
+                        return null;
+                    }
+                }
+                self.skipHorizontal();
+                if(!self.eof() && self.peek() == '#') {
+                    self.skipComment();
+                }
+                if(!self.eof()) {
+                    if(self.peek() != '\n' && self.peek() != '\r') {
+                        self.fail(
+                            DataErrorKind.UnexpectedToken,
+                            new std::String("expected end of line"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                    self.consumeNewline();
+                }
+            }
+            return self.root;
+        }
+
+        private bool parseTableHeader() {
+            self.advance();
+            bool arrayTable = false;
+            if(!self.eof() && self.peek() == '[') {
+                arrayTable = true;
+                self.advance();
+            }
+            std::Vector<std::String>? path = self.parseKeyPath();
+            if(path == null) {
+                return false;
+            }
+            std::Vector<std::String> segments = path;
+            self.skipHorizontal();
+            if(!self.expect(']')) {
+                return false;
+            }
+            if(arrayTable) {
+                if(!self.expect(']')) {
+                    return false;
+                }
+            }
+            if(arrayTable) {
+                DataValue? table = self.resolveArrayTable(self.root, segments);
+                if(table == null) {
+                    return false;
+                }
+                self.current = table;
+            } else {
+                DataValue? table = self.resolveTable(self.root, segments);
+                if(table == null) {
+                    return false;
+                }
+                self.current = table;
+            }
+            return true;
+        }
+
+        private bool parseAssignment() {
+            std::Vector<std::String>? path = self.parseKeyPath();
+            if(path == null) {
+                return false;
+            }
+            std::Vector<std::String> segments = path;
+            self.skipHorizontal();
+            if(!self.expect('=')) {
+                return false;
+            }
+            self.skipArraySpace();
+            DataValue? value = self.parseValue();
+            if(value == null) {
+                return false;
+            }
+            DataValue found = value;
+            if(!self.assign(self.current, segments, found)) {
+                return false;
+            }
+            return true;
+        }
+
+        private std::Vector<std::String>? parseKeyPath() {
+            std::Vector<std::String> segments = new std::Vector<std::String>();
+            while(true) {
+                self.skipHorizontal();
+                std::String? segment = self.parseKeySegment();
+                if(segment == null) {
+                    return null;
+                }
+                std::String key = segment;
+                segments.add(key);
+                self.skipHorizontal();
+                if(!self.eof() && self.peek() == '.') {
+                    self.advance();
+                    continue;
+                }
+                break;
+            }
+            return segments;
+        }
+
+        private std::String? parseKeySegment() {
+            if(self.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedEnd,
+                    new std::String("expected key"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            char first = self.peek();
+            if(first == '"') {
+                return self.parseBasicString();
+            }
+            if(first == '\'') {
+                return self.parseLiteralString();
+            }
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                char current = self.peek();
+                if(
+                    (current >= 'a' && current <= 'z') ||
+                    (current >= 'A' && current <= 'Z') ||
+                    (current >= '0' && current <= '9') ||
+                    current == '_' || current == '-'
+                ) {
+                    builder.append(current);
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            if(builder.getLength() == 0) {
+                self.fail(
+                    DataErrorKind.UnexpectedToken,
+                    new std::String("expected a bare key"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            return builder.toString();
+        }
+
+        private DataValue? parseValue() {
+            if(self.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedEnd,
+                    new std::String("expected a value"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            char current = self.peek();
+            if(current == '"') {
+                std::String? text = null;
+                if(self.startsWith("\"\"\"")) {
+                    text = self.parseMultilineBasicString();
+                } else {
+                    text = self.parseBasicString();
+                }
+                if(text == null) {
+                    return null;
+                }
+                std::String found = text;
+                return DataValue.ofString(found);
+            }
+            if(current == '\'') {
+                std::String? text = null;
+                if(self.startsWith("'''")) {
+                    text = self.parseMultilineLiteralString();
+                } else {
+                    text = self.parseLiteralString();
+                }
+                if(text == null) {
+                    return null;
+                }
+                std::String found = text;
+                return DataValue.ofString(found);
+            }
+            if(current == '[') {
+                return self.parseArray();
+            }
+            if(current == '{') {
+                return self.parseInlineTable();
+            }
+            if(self.startsWith("true")) {
+                self.consumeText("true");
+                return DataValue.ofBool(true);
+            }
+            if(self.startsWith("false")) {
+                self.consumeText("false");
+                return DataValue.ofBool(false);
+            }
+            return self.parseNumberOrDateTime();
+        }
+
+        private DataValue? parseArray() {
+            self.advance();
+            DataValue result = DataValue.ofArray();
+            while(true) {
+                self.skipArraySpace();
+                if(self.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated array"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                if(self.peek() == ']') {
+                    self.advance();
+                    return result;
+                }
+                DataValue? value = self.parseValue();
+                if(value == null) {
+                    return null;
+                }
+                result.items.add(value);
+                self.skipArraySpace();
+                if(!self.eof() && self.peek() == ',') {
+                    self.advance();
+                    continue;
+                }
+                if(!self.eof() && self.peek() == ']') {
+                    self.advance();
+                    return result;
+                }
+                self.fail(
+                    DataErrorKind.UnexpectedToken,
+                    new std::String("expected ',' or ']' in array"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            return null;
+        }
+
+        private DataValue? parseInlineTable() {
+            self.advance();
+            DataValue result = DataValue.ofObject();
+            while(true) {
+                self.skipArraySpace();
+                if(self.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated inline table"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                if(self.peek() == '}') {
+                    self.advance();
+                    return result;
+                }
+                std::Vector<std::String>? path = self.parseKeyPath();
+                if(path == null) {
+                    return null;
+                }
+                std::Vector<std::String> segments = path;
+                self.skipHorizontal();
+                if(!self.expect('=')) {
+                    return null;
+                }
+                self.skipArraySpace();
+                DataValue? value = self.parseValue();
+                if(value == null) {
+                    return null;
+                }
+                DataValue found = value;
+                if(!self.assign(result, segments, found)) {
+                    return null;
+                }
+                self.skipArraySpace();
+                if(!self.eof() && self.peek() == ',') {
+                    self.advance();
+                    continue;
+                }
+                if(!self.eof() && self.peek() == '}') {
+                    self.advance();
+                    return result;
+                }
+                self.fail(
+                    DataErrorKind.UnexpectedToken,
+                    new std::String("expected ',' or '}' in inline table"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            return null;
+        }
+
+        private DataValue? parseNumberOrDateTime() {
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                char current = self.peek();
+                if(
+                    (current >= 'a' && current <= 'z') ||
+                    (current >= 'A' && current <= 'Z') ||
+                    (current >= '0' && current <= '9') ||
+                    current == '+' || current == '-' || current == '.' ||
+                    current == ':' || current == '_'
+                ) {
+                    builder.append(current);
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            if(
+                !self.eof() && self.peek() == ' ' &&
+                self.looksLikeDate(builder.toString()) && self.looksLikeTimeAt(self.index + 1)
+            ) {
+                builder.append(' ');
+                self.advance();
+                while(!self.eof()) {
+                    char current = self.peek();
+                    if(
+                        (current >= '0' && current <= '9') ||
+                        current == ':' || current == '.' || current == '+' ||
+                        current == '-' || current == 'Z' || current == 'z'
+                    ) {
+                        builder.append(current);
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            std::String token = builder.toString();
+            if(token.getLength() == 0) {
+                self.fail(
+                    DataErrorKind.InvalidNumber,
+                    new std::String("expected a value"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            if(self.looksLikeDate(token) || self.looksLikeTime(token)) {
+                return DataValue.ofDateTime(token);
+            }
+            return self.parseNumberToken(token);
+        }
+
+        private DataValue? parseNumberToken(std::String token) {
+            std::String cleaned = self.removeUnderscores(token);
+            bool negative = false;
+            int start = 0;
+            if(cleaned.getLength() > 0 && (cleaned.charAt(0) == '+' || cleaned.charAt(0) == '-')) {
+                negative = cleaned.charAt(0) == '-';
+                start = 1;
+            }
+            if(start >= cleaned.getLength()) {
+                self.fail(
+                    DataErrorKind.InvalidNumber,
+                    new std::String("invalid number"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return null;
+            }
+            if(cleaned.substring(start, cleaned.getLength()).equals("inf")) {
+                if(negative) {
+                    return DataValue.ofFloat(-1.0 / 0.0);
+                }
+                return DataValue.ofFloat(1.0 / 0.0);
+            }
+            if(cleaned.substring(start, cleaned.getLength()).equals("nan")) {
+                return DataValue.ofFloat(0.0 / 0.0);
+            }
+            bool isFloat = false;
+            for(int i = start; i < cleaned.getLength(); i++) {
+                char current = cleaned.charAt(i);
+                if(current == '.' || current == 'e' || current == 'E') {
+                    isFloat = true;
+                    break;
+                }
+            }
+            if(cleaned.getLength() >= start + 2 && cleaned.charAt(start) == '0') {
+                char marker = cleaned.charAt(start + 1);
+                if(marker == 'x' || marker == 'X') {
+                    int value = 0;
+                    for(int i = start + 2; i < cleaned.getLength(); i++) {
+                        int digit = self.hexDigit(cleaned.charAt(i));
+                        if(digit < 0) {
+                            self.fail(
+                                DataErrorKind.InvalidNumber,
+                                new std::String("invalid hexadecimal number"),
+                                self.index,
+                                self.line,
+                                self.column
+                            );
+                            return null;
+                        }
+                        value = value * 16 + digit;
+                    }
+                    if(negative) {
+                        value = -value;
+                    }
+                    return DataValue.ofInt(value);
+                }
+                if(marker == 'o' || marker == 'O') {
+                    int value = 0;
+                    for(int i = start + 2; i < cleaned.getLength(); i++) {
+                        char current = cleaned.charAt(i);
+                        if(current < '0' || current > '7') {
+                            self.fail(
+                                DataErrorKind.InvalidNumber,
+                                new std::String("invalid octal number"),
+                                self.index,
+                                self.line,
+                                self.column
+                            );
+                            return null;
+                        }
+                        value = value * 8 + int(current - '0');
+                    }
+                    if(negative) {
+                        value = -value;
+                    }
+                    return DataValue.ofInt(value);
+                }
+                if(marker == 'b' || marker == 'B') {
+                    int value = 0;
+                    for(int i = start + 2; i < cleaned.getLength(); i++) {
+                        char current = cleaned.charAt(i);
+                        if(current != '0' && current != '1') {
+                            self.fail(
+                                DataErrorKind.InvalidNumber,
+                                new std::String("invalid binary number"),
+                                self.index,
+                                self.line,
+                                self.column
+                            );
+                            return null;
+                        }
+                        value = value * 2 + int(current - '0');
+                    }
+                    if(negative) {
+                        value = -value;
+                    }
+                    return DataValue.ofInt(value);
+                }
+            }
+            if(isFloat) {
+                return DataValue.ofFloat(self.parseFloatToken(cleaned, negative, start));
+            }
+            int value = 0;
+            for(int i = start; i < cleaned.getLength(); i++) {
+                char current = cleaned.charAt(i);
+                if(current < '0' || current > '9') {
+                    self.fail(
+                        DataErrorKind.InvalidNumber,
+                        new std::String("invalid integer"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                value = value * 10 + int(current - '0');
+            }
+            if(negative) {
+                value = -value;
+            }
+            return DataValue.ofInt(value);
+        }
+
+        private float parseFloatToken(std::String token, bool negative, int start) {
+            float value = 0.0;
+            int index = start;
+            while(index < token.getLength()) {
+                char current = token.charAt(index);
+                if(current < '0' || current > '9') {
+                    break;
+                }
+                value = value * 10.0 + float(int(current - '0'));
+                index++;
+            }
+            if(index < token.getLength() && token.charAt(index) == '.') {
+                index++;
+                float place = 0.1;
+                while(index < token.getLength()) {
+                    char current = token.charAt(index);
+                    if(current < '0' || current > '9') {
+                        break;
+                    }
+                    value = value + float(int(current - '0')) * place;
+                    place = place * 0.1;
+                    index++;
+                }
+            }
+            int exponent = 0;
+            bool exponentNegative = false;
+            if(index < token.getLength() && (token.charAt(index) == 'e' || token.charAt(index) == 'E')) {
+                index++;
+                if(index < token.getLength() && (token.charAt(index) == '+' || token.charAt(index) == '-')) {
+                    exponentNegative = token.charAt(index) == '-';
+                    index++;
+                }
+                while(index < token.getLength()) {
+                    char current = token.charAt(index);
+                    if(current < '0' || current > '9') {
+                        break;
+                    }
+                    exponent = exponent * 10 + int(current - '0');
+                    index++;
+                }
+            }
+            for(int i = 0; i < exponent; i++) {
+                if(exponentNegative) {
+                    value = value / 10.0;
+                } else {
+                    value = value * 10.0;
+                }
+            }
+            if(negative) {
+                value = -value;
+            }
+            return value;
+        }
+
+        private std::String? parseBasicString() {
+            if(!self.expect('"')) {
+                return null;
+            }
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                char current = self.advance();
+                if(current == '"') {
+                    return builder.toString();
+                }
+                if(current == '\n' || current == '\r') {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("unterminated string"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                if(current == '\\') {
+                    if(!self.parseEscape(builder)) {
+                        return null;
+                    }
+                } else {
+                    builder.append(current);
+                }
+            }
+            self.fail(
+                DataErrorKind.UnexpectedEnd,
+                new std::String("unterminated string"),
+                self.index,
+                self.line,
+                self.column
+            );
+            return null;
+        }
+
+        private std::String? parseLiteralString() {
+            if(!self.expect('\'')) {
+                return null;
+            }
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                char current = self.advance();
+                if(current == '\'') {
+                    return builder.toString();
+                }
+                if(current == '\n' || current == '\r') {
+                    self.fail(
+                        DataErrorKind.UnexpectedToken,
+                        new std::String("unterminated literal string"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                builder.append(current);
+            }
+            self.fail(
+                DataErrorKind.UnexpectedEnd,
+                new std::String("unterminated literal string"),
+                self.index,
+                self.line,
+                self.column
+            );
+            return null;
+        }
+
+        private std::String? parseMultilineBasicString() {
+            self.consumeText("\"\"\"");
+            if(!self.eof() && self.peek() == '\n') {
+                self.advance();
+            } else if(!self.eof() && self.peek() == '\r') {
+                self.advance();
+                if(!self.eof() && self.peek() == '\n') {
+                    self.advance();
+                }
+            }
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                if(self.startsWith("\"\"\"")) {
+                    self.consumeText("\"\"\"");
+                    return builder.toString();
+                }
+                char current = self.advance();
+                if(current == '\\') {
+                    if(!self.eof() && (self.peek() == '\n' || self.peek() == '\r')) {
+                        self.consumeNewline();
+                        while(!self.eof() && (self.peek() == ' ' || self.peek() == '\t' || self.peek() == '\n' || self.peek() == '\r')) {
+                            if(self.peek() == '\n' || self.peek() == '\r') {
+                                self.consumeNewline();
+                            } else {
+                                self.advance();
+                            }
+                        }
+                    } else if(!self.parseEscape(builder)) {
+                        return null;
+                    }
+                } else {
+                    builder.append(current);
+                }
+            }
+            self.fail(
+                DataErrorKind.UnexpectedEnd,
+                new std::String("unterminated multiline string"),
+                self.index,
+                self.line,
+                self.column
+            );
+            return null;
+        }
+
+        private std::String? parseMultilineLiteralString() {
+            self.consumeText("'''");
+            if(!self.eof() && self.peek() == '\n') {
+                self.advance();
+            } else if(!self.eof() && self.peek() == '\r') {
+                self.advance();
+                if(!self.eof() && self.peek() == '\n') {
+                    self.advance();
+                }
+            }
+            TextBuilder builder = new TextBuilder();
+            while(!self.eof()) {
+                if(self.startsWith("'''")) {
+                    self.consumeText("'''");
+                    return builder.toString();
+                }
+                builder.append(self.advance());
+            }
+            self.fail(
+                DataErrorKind.UnexpectedEnd,
+                new std::String("unterminated multiline literal string"),
+                self.index,
+                self.line,
+                self.column
+            );
+            return null;
+        }
+
+        private bool parseEscape(TextBuilder builder) {
+            if(self.eof()) {
+                self.fail(
+                    DataErrorKind.UnexpectedEnd,
+                    new std::String("unterminated escape sequence"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            char escaped = self.advance();
+            if(escaped == 'b') {
+                builder.append(char(8));
+            } else if(escaped == 't') {
+                builder.append(char(9));
+            } else if(escaped == 'n') {
+                builder.append(char(10));
+            } else if(escaped == 'f') {
+                builder.append(char(12));
+            } else if(escaped == 'r') {
+                builder.append(char(13));
+            } else if(escaped == '"') {
+                builder.append('"');
+            } else if(escaped == '\\') {
+                builder.append('\\');
+            } else if(escaped == 'u') {
+                int code = self.parseHexCode(4);
+                if(code < 0) {
+                    return false;
+                }
+                self.appendUtf8(builder, code);
+            } else if(escaped == 'U') {
+                int code = self.parseHexCode(8);
+                if(code < 0) {
+                    return false;
+                }
+                self.appendUtf8(builder, code);
+            } else {
+                self.fail(
+                    DataErrorKind.InvalidEscape,
+                    new std::String("invalid escape sequence"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            return true;
+        }
+
+        private int parseHexCode(int digits) {
+            int value = 0;
+            for(int i = 0; i < digits; i++) {
+                if(self.eof()) {
+                    self.fail(
+                        DataErrorKind.UnexpectedEnd,
+                        new std::String("unterminated unicode escape"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return -1;
+                }
+                int digit = self.hexDigit(self.advance());
+                if(digit < 0) {
+                    self.fail(
+                        DataErrorKind.InvalidEscape,
+                        new std::String("invalid unicode escape"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return -1;
+                }
+                value = value * 16 + digit;
+            }
+            return value;
+        }
+
+        private void appendUtf8(TextBuilder builder, int code) {
+            if(code <= 127) {
+                builder.append(char(code));
+            } else if(code <= 2047) {
+                builder.append(char(192 + (code / 64)));
+                builder.append(char(128 + (code % 64)));
+            } else if(code <= 65535) {
+                builder.append(char(224 + (code / 4096)));
+                builder.append(char(128 + ((code / 64) % 64)));
+                builder.append(char(128 + (code % 64)));
+            } else {
+                builder.append(char(240 + (code / 262144)));
+                builder.append(char(128 + ((code / 4096) % 64)));
+                builder.append(char(128 + ((code / 64) % 64)));
+                builder.append(char(128 + (code % 64)));
+            }
+        }
+
+        private DataValue? resolveTable(DataValue base, std::Vector<std::String> segments) {
+            DataValue current = base;
+            for(int i = 0; i < segments.getLength(); i++) {
+                std::String segment = segments.get(i);
+                DataValue? existing = current.get(segment);
+                if(existing == null) {
+                    DataValue table = DataValue.ofObject();
+                    current.set(segment, table);
+                    current = table;
+                } else {
+                    DataValue found = existing;
+                    if(found.isObject()) {
+                        current = found;
+                    } else if(found.isArray() && found.items.getLength() > 0) {
+                        DataValue last = found.items.get(found.items.getLength() - 1);
+                        if(!last.isObject()) {
+                            self.fail(
+                                DataErrorKind.InvalidSyntax,
+                                new std::String("table path is not an object"),
+                                self.index,
+                                self.line,
+                                self.column
+                            );
+                            return null;
+                        }
+                        current = last;
+                    } else {
+                        self.fail(
+                            DataErrorKind.InvalidSyntax,
+                            new std::String("table path is not an object"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                }
+            }
+            return current;
+        }
+
+        private DataValue? resolveArrayTable(DataValue base, std::Vector<std::String> segments) {
+            DataValue current = base;
+            for(int i = 0; i < segments.getLength() - 1; i++) {
+                std::String segment = segments.get(i);
+                DataValue? existing = current.get(segment);
+                if(existing == null) {
+                    DataValue table = DataValue.ofObject();
+                    current.set(segment, table);
+                    current = table;
+                } else {
+                    DataValue found = existing;
+                    if(!found.isObject()) {
+                        self.fail(
+                            DataErrorKind.InvalidSyntax,
+                            new std::String("array table path is not an object"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return null;
+                    }
+                    current = found;
+                }
+            }
+            std::String last = segments.get(segments.getLength() - 1);
+            DataValue? existing = current.get(last);
+            DataValue array = DataValue.ofArray();
+            if(existing == null) {
+                current.set(last, array);
+            } else {
+                DataValue found = existing;
+                if(!found.isArray()) {
+                    self.fail(
+                        DataErrorKind.InvalidSyntax,
+                        new std::String("array table is not an array"),
+                        self.index,
+                        self.line,
+                        self.column
+                    );
+                    return null;
+                }
+                array = found;
+            }
+            DataValue table = DataValue.ofObject();
+            array.items.add(table);
+            return table;
+        }
+
+        private bool assign(DataValue base, std::Vector<std::String> segments, DataValue value) {
+            DataValue current = base;
+            for(int i = 0; i < segments.getLength() - 1; i++) {
+                std::String segment = segments.get(i);
+                DataValue? existing = current.get(segment);
+                if(existing == null) {
+                    DataValue table = DataValue.ofObject();
+                    current.set(segment, table);
+                    current = table;
+                } else {
+                    DataValue found = existing;
+                    if(!found.isObject()) {
+                        self.fail(
+                            DataErrorKind.InvalidSyntax,
+                            new std::String("dotted key path is not an object"),
+                            self.index,
+                            self.line,
+                            self.column
+                        );
+                        return false;
+                    }
+                    current = found;
+                }
+            }
+            std::String last = segments.get(segments.getLength() - 1);
+            if(current.has(last)) {
+                self.fail(
+                    DataErrorKind.DuplicateKey,
+                    new std::String("duplicate key"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            current.set(last, value);
+            return true;
+        }
+
+        private bool looksLikeDate(std::String token) {
+            if(token.getLength() < 8) {
+                return false;
+            }
+            return token.charAt(4) == '-';
+        }
+
+        private bool looksLikeTime(std::String token) {
+            if(token.getLength() < 5) {
+                return false;
+            }
+            return token.charAt(2) == ':' || (token.getLength() > 10 && token.charAt(10) == ':');
+        }
+
+        private bool looksLikeTimeAt(int position) {
+            if(position + 2 >= self.inputText.getLength()) {
+                return false;
+            }
+            return self.inputText.charAt(position + 2) == ':';
+        }
+
+        private std::String removeUnderscores(std::String token) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < token.getLength(); i++) {
+                if(token.charAt(i) != '_') {
+                    builder.append(token.charAt(i));
+                }
+            }
+            return builder.toString();
+        }
+
+        private int hexDigit(char value) {
+            if(value >= '0' && value <= '9') {
+                return int(value - '0');
+            }
+            if(value >= 'a' && value <= 'f') {
+                return 10 + int(value - 'a');
+            }
+            if(value >= 'A' && value <= 'F') {
+                return 10 + int(value - 'A');
+            }
+            return -1;
+        }
+
+        public std::String writeText(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            if(!value.isObject()) {
+                return builder.toString();
+            }
+            self.writeTable(builder, value, new std::String(), false);
+            return builder.toString();
+        }
+
+        public std::String writePretty(DataValue value) {
+            return self.writeText(value);
+        }
+
+        private void writeTable(TextBuilder builder, DataValue table, std::String path, bool arrayTable) {
+            if(path.getLength() > 0) {
+                if(builder.getLength() > 0) {
+                    builder.append('\n');
+                }
+                if(arrayTable) {
+                    builder.appendChars("[[");
+                    builder.appendString(path);
+                    builder.appendChars("]]\n");
+                } else {
+                    builder.append('[');
+                    builder.appendString(path);
+                    builder.appendChars("]\n");
+                }
+            }
+            for(int i = 0; i < table.members.getLength(); i++) {
+                DataMember member = table.members.get(i);
+                if(!member.value.isObject() && !self.isObjectArray(member.value)) {
+                    builder.appendString(self.encodeKey(member.name));
+                    builder.appendChars(" = ");
+                    builder.appendString(self.writeInlineValue(member.value));
+                    builder.append('\n');
+                }
+            }
+            for(int i = 0; i < table.members.getLength(); i++) {
+                DataMember member = table.members.get(i);
+                if(member.value.isObject()) {
+                    self.writeTable(builder, member.value, self.childPath(path, member.name), false);
+                } else if(self.isObjectArray(member.value)) {
+                    std::String child = self.childPath(path, member.name);
+                    for(int j = 0; j < member.value.items.getLength(); j++) {
+                        DataValue item = member.value.items.get(j);
+                        self.writeTable(builder, item, child, true);
+                    }
+                }
+            }
+        }
+
+        private bool isObjectArray(DataValue value) {
+            if(!value.isArray()) {
+                return false;
+            }
+            if(value.items.getLength() == 0) {
+                return false;
+            }
+            for(int i = 0; i < value.items.getLength(); i++) {
+                if(!value.items.get(i).isObject()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private std::String childPath(std::String path, std::String name) {
+            if(path.getLength() == 0) {
+                return self.encodeKey(name);
+            }
+            return path.concat(new std::String(".")).concat(self.encodeKey(name));
+        }
+
+        private std::String encodeKey(std::String key) {
+            bool bare = key.getLength() > 0;
+            for(int i = 0; i < key.getLength(); i++) {
+                char current = key.charAt(i);
+                if(
+                    !((current >= 'a' && current <= 'z') ||
+                      (current >= 'A' && current <= 'Z') ||
+                      (current >= '0' && current <= '9') ||
+                      current == '_' || current == '-')
+                ) {
+                    bare = false;
+                    break;
+                }
+            }
+            if(bare) {
+                return key;
+            }
+            return self.quoteString(key);
+        }
+
+        private std::String writeInlineValue(DataValue value) {
+            if(value.kind == DataKind.String) {
+                return self.quoteString(value.text);
+            }
+            if(value.kind == DataKind.Int) {
+                return String.format("%d", value.intValue);
+            }
+            if(value.kind == DataKind.Float) {
+                return String.format("%f", value.floatValue);
+            }
+            if(value.kind == DataKind.Bool) {
+                if(value.boolValue) {
+                    return new std::String("true");
+                }
+                return new std::String("false");
+            }
+            if(value.kind == DataKind.DateTime) {
+                return value.dateTimeText;
+            }
+            if(value.kind == DataKind.Array) {
+                TextBuilder builder = new TextBuilder();
+                builder.append('[');
+                for(int i = 0; i < value.items.getLength(); i++) {
+                    if(i > 0) {
+                        builder.appendChars(", ");
+                    }
+                    builder.appendString(self.writeInlineValue(value.items.get(i)));
+                }
+                builder.append(']');
+                return builder.toString();
+            }
+            if(value.kind == DataKind.Object) {
+                TextBuilder builder = new TextBuilder();
+                builder.appendChars("{ ");
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    if(i > 0) {
+                        builder.appendChars(", ");
+                    }
+                    DataMember member = value.members.get(i);
+                    builder.appendString(self.encodeKey(member.name));
+                    builder.appendChars(" = ");
+                    builder.appendString(self.writeInlineValue(member.value));
+                }
+                builder.appendChars(" }");
+                return builder.toString();
+            }
+            return new std::String();
+        }
+
+        private std::String quoteString(std::String value) {
+            TextBuilder builder = new TextBuilder();
+            builder.append('"');
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current == '\\') {
+                    builder.appendChars("\\\\");
+                } else if(current == '"') {
+                    builder.appendChars("\\\"");
+                } else if(current == '\n') {
+                    builder.appendChars("\\n");
+                } else if(current == '\r') {
+                    builder.appendChars("\\r");
+                } else if(current == '\t') {
+                    builder.appendChars("\\t");
+                } else if(current == char(8)) {
+                    builder.appendChars("\\b");
+                } else if(current == char(12)) {
+                    builder.appendChars("\\f");
+                } else {
+                    builder.append(current);
+                }
+            }
+            builder.append('"');
+            return builder.toString();
+        }
+
+        private bool eof() {
+            return self.index >= self.inputText.getLength();
+        }
+
+        private char peek() {
+            if(self.eof()) {
+                return '\0';
+            }
+            return self.inputText.charAt(self.index);
+        }
+
+        private char advance() {
+            if(self.eof()) {
+                return '\0';
+            }
+            char value = self.inputText.charAt(self.index);
+            self.index++;
+            if(value == '\n') {
+                self.line++;
+                self.column = 1;
+            } else {
+                self.column++;
+            }
+            return value;
+        }
+
+        private bool startsWith(char[] text) {
+            if(self.index + text.len > self.inputText.getLength()) {
+                return false;
+            }
+            for(int i = 0; i < text.len; i++) {
+                if(self.inputText.charAt(self.index + i) != text[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void consumeText(char[] text) {
+            for(int i = 0; i < text.len; i++) {
+                self.advance();
+            }
+        }
+
+        private bool expect(char value) {
+            if(self.eof() || self.peek() != value) {
+                self.fail(
+                    DataErrorKind.UnexpectedToken,
+                    new std::String("unexpected token"),
+                    self.index,
+                    self.line,
+                    self.column
+                );
+                return false;
+            }
+            self.advance();
+            return true;
+        }
+
+        private void skipHorizontal() {
+            while(!self.eof() && (self.peek() == ' ' || self.peek() == '\t')) {
+                self.advance();
+            }
+        }
+
+        private void skipComment() {
+            while(!self.eof() && self.peek() != '\n' && self.peek() != '\r') {
+                self.advance();
+            }
+        }
+
+        private void skipArraySpace() {
+            while(!self.eof()) {
+                char current = self.peek();
+                if(current == ' ' || current == '\t' || current == '\n' || current == '\r') {
+                    self.advance();
+                } else if(current == '#') {
+                    self.skipComment();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        private void skipBlank() {
+            while(!self.eof()) {
+                char current = self.peek();
+                if(current == ' ' || current == '\t' || current == '\n' || current == '\r') {
+                    self.advance();
+                } else if(current == '#') {
+                    self.skipComment();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        private void consumeNewline() {
+            if(self.peek() == '\r') {
+                self.advance();
+                if(!self.eof() && self.peek() == '\n') {
+                    self.advance();
+                }
+            } else if(self.peek() == '\n') {
+                self.advance();
+            }
+        }
+
+        public static DataValue? fromText(std::String text) {
+            Toml toml = new Toml();
+            return toml.parseText(text);
+        }
+
+        public static std::String toText(DataValue value) {
+            Toml toml = new Toml();
+            return toml.writeText(value);
+        }
+    }
+}

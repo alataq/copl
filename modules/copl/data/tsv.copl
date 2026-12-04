@@ -1,0 +1,17 @@
+import copl.data;
+import copl.data.csv;
+import copl.string;
+
+namespace data {
+    public class Tsv extends Csv {
+        public Tsv() {
+            super();
+            self.options.delimiter = '\t';
+            self.options.quote = '\0';
+        }
+
+        public std::String formatName() {
+            return new std::String("tsv");
+        }
+    }
+}

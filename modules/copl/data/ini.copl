@@ -1,0 +1,445 @@
+import copl.data;
+import copl.string;
+import copl.vector;
+
+namespace data {
+    public class IniOptions {
+        public bool allowSections;
+        public bool allowHashComments;
+        public bool allowSemicolonComments;
+        public bool allowColonSeparator;
+        public bool allowEqualsSeparator;
+        public bool allowExportPrefix;
+        public bool allowLineContinuation;
+        public bool allowEscapes;
+        public bool allowQuotes;
+        public bool trimWhitespace;
+        public bool overwriteDuplicates;
+
+        public IniOptions() {
+            self.allowSections = true;
+            self.allowHashComments = true;
+            self.allowSemicolonComments = true;
+            self.allowColonSeparator = true;
+            self.allowEqualsSeparator = true;
+            self.allowExportPrefix = false;
+            self.allowLineContinuation = false;
+            self.allowEscapes = false;
+            self.allowQuotes = true;
+            self.trimWhitespace = true;
+            self.overwriteDuplicates = true;
+        }
+    }
+
+    private class IniPair {
+        public bool found;
+        public std::String key;
+        public std::String value;
+
+        public IniPair() {
+            self.found = false;
+            self.key = new std::String();
+            self.value = new std::String();
+        }
+    }
+
+    public class Ini extends BaseCodec {
+        protected IniOptions options;
+
+        public Ini() {
+            super();
+            self.options = new IniOptions();
+        }
+
+        public Ini(IniOptions options) {
+            super();
+            self.options = options;
+        }
+
+        public std::String formatName() {
+            return new std::String("ini");
+        }
+
+        public DataValue? parseText(std::String text) {
+            return self.parseChars(text.toArray(), new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text) {
+            return self.parseChars(text, new DataLimits());
+        }
+
+        public DataValue? parseChars(char[] text, DataLimits limits) {
+            self.clearError();
+            if(text.len > limits.maxBytes) {
+                self.fail(
+                    DataErrorKind.SizeLimit,
+                    new std::String("input exceeds the maximum size"),
+                    0,
+                    1,
+                    1
+                );
+                return null;
+            }
+            DataValue root = DataValue.ofObject();
+            DataValue current = root;
+            std::Vector<std::String> lines = self.splitLines(text);
+            int lineNumber = 1;
+            for(int i = 0; i < lines.getLength(); i++) {
+                std::String line = lines.get(i);
+                if(self.options.allowLineContinuation) {
+                    while(self.endsWithBackslash(line) && i + 1 < lines.getLength()) {
+                        line = line.substring(0, line.getLength() - 1).concat(lines.get(i + 1));
+                        i++;
+                        lineNumber++;
+                    }
+                }
+                std::String cleaned = self.stripComments(line);
+                if(self.options.trimWhitespace) {
+                    cleaned = self.trim(cleaned);
+                }
+                if(cleaned.getLength() == 0) {
+                    lineNumber++;
+                    continue;
+                }
+                if(self.options.allowSections && cleaned.charAt(0) == '[' && cleaned.charAt(cleaned.getLength() - 1) == ']') {
+                    std::String name = cleaned.substring(1, cleaned.getLength() - 1);
+                    if(self.options.trimWhitespace) {
+                        name = self.trim(name);
+                    }
+                    DataValue? existing = root.get(name);
+                    if(existing == null) {
+                        DataValue section = DataValue.ofObject();
+                        root.set(name, section);
+                        current = section;
+                    } else {
+                        DataValue section = existing;
+                        if(!section.isObject()) {
+                            self.fail(
+                                DataErrorKind.InvalidSyntax,
+                                new std::String("section is not an object"),
+                                0,
+                                lineNumber,
+                                1
+                            );
+                            return null;
+                        }
+                        current = section;
+                    }
+                    lineNumber++;
+                    continue;
+                }
+                IniPair? pair = self.splitPair(cleaned);
+                if(pair == null) {
+                    self.fail(
+                        DataErrorKind.InvalidSyntax,
+                        new std::String("expected key/value pair"),
+                        0,
+                        lineNumber,
+                        1
+                    );
+                    return null;
+                }
+                IniPair entry = pair;
+                std::String key = entry.key;
+                std::String value = entry.value;
+                if(self.options.allowExportPrefix && key.getLength() >= 7 && key.substring(0, 7).equals("export ")) {
+                    key = self.trim(key.substring(7, key.getLength()));
+                }
+                if(self.options.allowQuotes) {
+                    value = self.unquote(value);
+                }
+                if(self.options.allowEscapes) {
+                    value = self.unescape(value);
+                }
+                if(self.options.overwriteDuplicates || !current.has(key)) {
+                    current.set(key, DataValue.ofString(value));
+                }
+                lineNumber++;
+            }
+            return root;
+        }
+
+        public std::String writeText(DataValue value) {
+            TextBuilder builder = new TextBuilder();
+            if(value.kind != DataKind.Object) {
+                return builder.toString();
+            }
+            if(self.options.allowSections) {
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    DataMember member = value.members.get(i);
+                    if(!member.value.isObject()) {
+                        self.writePair(builder, member.name, member.value);
+                    }
+                }
+                for(int i = 0; i < value.members.getLength(); i++) {
+                    DataMember member = value.members.get(i);
+                    if(member.value.isObject()) {
+                        if(builder.getLength() > 0) {
+                            builder.append('\n');
+                        }
+                        builder.append('[');
+                        builder.appendString(member.name);
+                        builder.appendChars("]\n");
+                        DataValue section = member.value;
+                        for(int j = 0; j < section.members.getLength(); j++) {
+                            DataMember entry = section.members.get(j);
+                            self.writePair(builder, entry.name, entry.value);
+                        }
+                    }
+                }
+                return builder.toString();
+            }
+            for(int i = 0; i < value.members.getLength(); i++) {
+                DataMember member = value.members.get(i);
+                if(member.value.isObject()) {
+                    for(int j = 0; j < member.value.members.getLength(); j++) {
+                        DataMember entry = member.value.members.get(j);
+                        self.writePair(builder, entry.name, entry.value);
+                    }
+                } else {
+                    self.writePair(builder, member.name, member.value);
+                }
+            }
+            return builder.toString();
+        }
+
+        protected void writePair(TextBuilder builder, std::String key, DataValue value) {
+            builder.appendString(key);
+            builder.append('=');
+            builder.appendString(self.valueText(value));
+            builder.append('\n');
+        }
+
+        protected std::String valueText(DataValue value) {
+            if(value.kind == DataKind.String) {
+                return value.text;
+            }
+            if(value.kind == DataKind.Int) {
+                return String.format("%d", value.intValue);
+            }
+            if(value.kind == DataKind.Float) {
+                return String.format("%f", value.floatValue);
+            }
+            if(value.kind == DataKind.Bool) {
+                if(value.boolValue) {
+                    return new std::String("true");
+                }
+                return new std::String("false");
+            }
+            if(value.kind == DataKind.Null) {
+                return new std::String();
+            }
+            if(value.kind == DataKind.DateTime) {
+                return value.dateTimeText;
+            }
+            return new std::String();
+        }
+
+        protected std::Vector<std::String> splitLines(char[] text) {
+            std::Vector<std::String> lines = new std::Vector<std::String>();
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < text.len; i++) {
+                if(text[i] == '\n') {
+                    std::String line = builder.toString();
+                    if(line.getLength() > 0 && line.charAt(line.getLength() - 1) == '\r') {
+                        line = line.substring(0, line.getLength() - 1);
+                    }
+                    lines.add(line);
+                    builder = new TextBuilder();
+                } else {
+                    builder.append(text[i]);
+                }
+            }
+            lines.add(builder.toString());
+            return lines;
+        }
+
+        protected std::String stripComments(std::String line) {
+            TextBuilder builder = new TextBuilder();
+            char quote = '\0';
+            for(int i = 0; i < line.getLength(); i++) {
+                char value = line.charAt(i);
+                if(quote != '\0') {
+                    builder.append(value);
+                    if(value == quote) {
+                        quote = '\0';
+                    } else if(value == '\\' && self.options.allowEscapes && i + 1 < line.getLength()) {
+                        i++;
+                        builder.append(line.charAt(i));
+                    }
+                    continue;
+                }
+                if(value == '"' || (self.options.allowQuotes && value == '\'')) {
+                    quote = value;
+                    builder.append(value);
+                    continue;
+                }
+                if(
+                    (self.options.allowHashComments && value == '#') ||
+                    (self.options.allowSemicolonComments && value == ';')
+                ) {
+                    break;
+                }
+                builder.append(value);
+            }
+            return builder.toString();
+        }
+
+        protected IniPair? splitPair(std::String line) {
+            char quote = '\0';
+            int separator = -1;
+            for(int i = 0; i < line.getLength(); i++) {
+                char value = line.charAt(i);
+                if(quote != '\0') {
+                    if(value == quote) {
+                        quote = '\0';
+                    }
+                    continue;
+                }
+                if(value == '"' || (self.options.allowQuotes && value == '\'')) {
+                    quote = value;
+                    continue;
+                }
+                if(
+                    (self.options.allowEqualsSeparator && value == '=') ||
+                    (self.options.allowColonSeparator && value == ':')
+                ) {
+                    separator = i;
+                    break;
+                }
+            }
+            if(separator < 0) {
+                return null;
+            }
+            IniPair pair = new IniPair();
+            pair.found = true;
+            std::String key = line.substring(0, separator);
+            std::String value = line.substring(separator + 1, line.getLength());
+            if(self.options.trimWhitespace) {
+                key = self.trim(key);
+                value = self.trim(value);
+            }
+            pair.key = key;
+            pair.value = value;
+            return pair;
+        }
+
+        protected std::String trim(std::String value) {
+            int start = 0;
+            int end = value.getLength();
+            while(start < end) {
+                char current = value.charAt(start);
+                if(current == ' ' || current == '\t' || current == '\r' || current == '\n') {
+                    start++;
+                } else {
+                    break;
+                }
+            }
+            while(end > start) {
+                char current = value.charAt(end - 1);
+                if(current == ' ' || current == '\t' || current == '\r' || current == '\n') {
+                    end--;
+                } else {
+                    break;
+                }
+            }
+            return value.substring(start, end);
+        }
+
+        protected bool endsWithBackslash(std::String line) {
+            if(line.getLength() == 0) {
+                return false;
+            }
+            return line.charAt(line.getLength() - 1) == '\\';
+        }
+
+        protected std::String unquote(std::String value) {
+            if(value.getLength() < 2) {
+                return value;
+            }
+            char first = value.charAt(0);
+            if(first != '"' && first != '\'') {
+                return value;
+            }
+            if(value.charAt(value.getLength() - 1) != first) {
+                return value;
+            }
+            return value.substring(1, value.getLength() - 1);
+        }
+
+        protected std::String unescape(std::String value) {
+            TextBuilder builder = new TextBuilder();
+            for(int i = 0; i < value.getLength(); i++) {
+                char current = value.charAt(i);
+                if(current != '\\' || i + 1 >= value.getLength()) {
+                    builder.append(current);
+                    continue;
+                }
+                i++;
+                char escaped = value.charAt(i);
+                if(escaped == 'n') {
+                    builder.append(char(10));
+                } else if(escaped == 'r') {
+                    builder.append(char(13));
+                } else if(escaped == 't') {
+                    builder.append(char(9));
+                } else if(escaped == 'f') {
+                    builder.append(char(12));
+                } else if(escaped == 'u' && i + 4 < value.getLength()) {
+                    int code = 0;
+                    for(int j = 0; j < 4; j++) {
+                        i++;
+                        int digit = self.hexDigit(value.charAt(i));
+                        if(digit < 0) {
+                            self.fail(
+                                DataErrorKind.InvalidEscape,
+                                new std::String("invalid unicode escape"),
+                                0,
+                                0,
+                                0
+                            );
+                            return builder.toString();
+                        }
+                        code = code * 16 + digit;
+                    }
+                    if(code <= 127) {
+                        builder.append(char(code));
+                    } else if(code <= 2047) {
+                        builder.append(char(192 + (code / 64)));
+                        builder.append(char(128 + (code % 64)));
+                    } else {
+                        builder.append(char(224 + (code / 4096)));
+                        builder.append(char(128 + ((code / 64) % 64)));
+                        builder.append(char(128 + (code % 64)));
+                    }
+                } else {
+                    builder.append(escaped);
+                }
+            }
+            return builder.toString();
+        }
+
+        protected int hexDigit(char value) {
+            if(value >= '0' && value <= '9') {
+                return int(value - '0');
+            }
+            if(value >= 'a' && value <= 'f') {
+                return 10 + int(value - 'a');
+            }
+            if(value >= 'A' && value <= 'F') {
+                return 10 + int(value - 'A');
+            }
+            return -1;
+        }
+
+        public static DataValue? fromText(std::String text) {
+            Ini ini = new Ini();
+            return ini.parseText(text);
+        }
+
+        public static std::String toText(DataValue value) {
+            Ini ini = new Ini();
+            return ini.writeText(value);
+        }
+    }
+}
