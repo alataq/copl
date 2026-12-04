@@ -68,6 +68,18 @@ and raw pointers are not nullable. `null` is only assignable to nullable types.
 Member access, method calls, and indexing on nullable values require a null
 check.
 
+Inside a generic declaration, a type parameter may be marked nullable:
+
+```copl
+public class Vector<t> {
+    private t?[] data;
+}
+```
+
+When instantiated with a class or array type this is a normal nullable
+reference. Primitive instantiations erase the nullable marker, so `Vector<int>`
+keeps its existing representation.
+
 Implemented narrowing covers simple checks such as:
 
 ```copl

@@ -147,7 +147,7 @@ namespace list {
         }
 
         public t[] toArray() {
-            t[self.length] result = [...0];
+            t[self.length] result = [...null];
             ListNode<t>? current = self.head;
             int index = 0;
             while(current != null) {

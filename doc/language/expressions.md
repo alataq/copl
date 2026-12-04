@@ -76,16 +76,19 @@ int[] values = new int[16];
 ```copl
 [1, 2, 3]
 [...0]
+[...null]
 [xs, ...0]
+[xs, ...null]
 [head, ...tail]
 ```
 
 - `...0` is a zero-fill marker in a sized-array initializer.
+- `...null` is a null-fill marker for nullable sized-array storage.
 - `...expr` appends the elements of another array.
 - In a sized-array initializer, an array-valued element whose element type
   matches the target may be appended directly.
-- `[xs, ...0]` therefore means: append `xs`, then zero-fill the remaining
-  sized-array slots.
+- `[xs, ...null]` therefore means: append `xs`, then fill the remaining
+  sized-array slots with null.
 
 ## Unary operators
 

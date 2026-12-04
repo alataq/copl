@@ -523,7 +523,11 @@ export class SemanticChecker {
         if (isVoid(inner)) {
           this.fail("'void' cannot be nullable", ref.span, "type");
         }
-        if (inner.kind !== "class" && inner.kind !== "array") {
+        if (
+          inner.kind !== "class" &&
+          inner.kind !== "array" &&
+          inner.kind !== "typeParam"
+        ) {
           this.fail(
             "nullable types are only supported for object references and arrays",
             ref.span,
@@ -3269,7 +3273,10 @@ export class SemanticChecker {
 
     for (const item of expr.elements) {
       if (item.kind === "SpreadExpr") {
-        if (isIntLiteral(item.expression) && item.expression.value === 0n) {
+        if (
+          (isIntLiteral(item.expression) && item.expression.value === 0n) ||
+          isNullLiteral(item.expression)
+        ) {
           continue;
         }
         const spreadType = this.checkExpr(

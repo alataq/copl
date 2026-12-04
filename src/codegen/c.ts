@@ -421,7 +421,9 @@ export class CGenerator {
         if (
           resolved.inner.kind === "class" ||
           resolved.inner.kind === "array" ||
-          resolved.inner.kind === "pointer"
+          resolved.inner.kind === "pointer" ||
+          resolved.inner.kind === "primitive" ||
+          resolved.inner.kind === "enum"
         ) {
           return this.cType(resolved.inner, instance);
         }
@@ -463,9 +465,25 @@ export class CGenerator {
     expr: ast.Expr,
     expected: SemType | undefined,
   ): string {
-    return expected?.kind === "task"
-      ? this.emitTaskHandle(expr)
-      : this.emitExpr(expr);
+    return expected ? this.emitValue(expr, expected) : this.emitExpr(expr);
+  }
+
+  private emitValue(
+    expr: ast.Expr,
+    expected: SemType,
+    hint?: string,
+  ): string {
+    if (
+      expr.kind === "NullLiteralExpr" &&
+      expected.kind === "nullable" &&
+      (expected.inner.kind === "primitive" ||
+        expected.inner.kind === "enum")
+    ) {
+      return this.zeroValue(expected);
+    }
+    return expected.kind === "task"
+      ? this.emitTaskHandle(expr, hint)
+      : this.emitExpr(expr, hint);
   }
 
   private typeOfRef(ref: ast.TypeRef): SemType {
@@ -1515,8 +1533,8 @@ ${text}`;
       case "ReturnStmt": {
         let line = "return;";
         if (stmt.value) {
-          const value = this.currentReturnType?.kind === "task"
-            ? this.emitTaskHandle(stmt.value)
+          const value = this.currentReturnType
+            ? this.emitValue(stmt.value, this.currentReturnType)
             : this.emitExpr(stmt.value);
           line = `return ${value};`;
         }
@@ -1575,9 +1593,7 @@ ${text}`;
     const name = this.declareLocal(stmt.name);
     const hint = this.arrayHint(stmt.type);
     if (stmt.initializer) {
-      const value = type.kind === "task"
-        ? this.emitTaskHandle(stmt.initializer, hint)
-        : this.emitExpr(stmt.initializer, hint);
+      const value = this.emitValue(stmt.initializer, type, hint);
       this.emitLine(`${cType} ${name} = ${value};`);
       this.emitRootRegistration(name, type);
       return;
@@ -1609,7 +1625,7 @@ ${text}`;
       type.kind === "pointer" ||
       type.kind === "meta"
     ) {
-      this.emitLine(`${cType} ${name} = NULL;`);
+      this.emitLine(`${cType} ${name} = ${this.zeroValue(type)};`);
       this.emitRootRegistration(name, type);
       return;
     }
@@ -1641,9 +1657,7 @@ ${text}`;
     }
     const target = this.emitLValue(stmt.target);
     const targetType = this.typeOf(stmt.target);
-    const value = targetType.kind === "task"
-      ? this.emitTaskHandle(stmt.value)
-      : this.emitExpr(stmt.value);
+    const value = this.emitValue(stmt.value, targetType);
     this.emitLine(`${target} ${stmt.op} ${value};`);
   }
 
@@ -2411,6 +2425,7 @@ ${text}`;
 
   private emitBinary(expr: ast.BinaryExpr): string {
     const leftType = this.valueTypeOf(expr.left);
+    const rightType = this.valueTypeOf(expr.right);
     const left = this.emitExpr(expr.left);
     const right = this.emitExpr(expr.right);
     if (
@@ -2420,6 +2435,21 @@ ${text}`;
     ) {
       const equal = `copl_array_equal(${left}, ${right})`;
       return expr.op === "==" ? equal : `(!${equal})`;
+    }
+    if (expr.op === "==" || expr.op === "!=") {
+      const otherType =
+        expr.left.kind === "NullLiteralExpr"
+          ? rightType
+          : expr.right.kind === "NullLiteralExpr"
+            ? leftType
+            : undefined;
+      if (
+        otherType?.kind === "nullable" &&
+        (otherType.inner.kind === "primitive" ||
+          otherType.inner.kind === "enum")
+      ) {
+        return expr.op === "==" ? "false" : "true";
+      }
     }
     return `(${left} ${expr.op} ${right})`;
   }
@@ -2444,12 +2474,13 @@ ${text}`;
     for (const item of expr.elements) {
       if (item.kind === "SpreadExpr") {
         if (
-          item.expression.kind === "IntLiteralExpr" &&
-          item.expression.value === 0n
+          (item.expression.kind === "IntLiteralExpr" &&
+            item.expression.value === 0n) ||
+          item.expression.kind === "NullLiteralExpr"
         ) {
           if (!lengthVar) {
             this.fail(
-              "zero fill requires a sized-array context",
+              "fill requires a sized-array context",
               item.expression.span,
             );
           }

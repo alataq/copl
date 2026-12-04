@@ -1,6 +1,6 @@
 namespace std {
     public class Vector<t> {
-        private t[] data;
+        private t?[] data;
         private bool[] occupied;
         private int length;
         private int count;
@@ -8,7 +8,7 @@ namespace std {
         private bool needGC;
         
         public Vector(){
-            t[64] data = [...0];
+            t?[64] data = [...null];
             self.data = data;
             bool[64] occupied = [...0];
             self.occupied = occupied;
@@ -24,7 +24,7 @@ namespace std {
 
         public add(t variable){
             if(self.length == self.capacity){
-                t[self.capacity * 2] data = [self.data, ...0];
+                t?[self.capacity * 2] data = [self.data, ...null];
                 self.data = data;
                 bool[self.capacity * 2] occupied = [self.occupied, ...0];
                 self.occupied = occupied;
@@ -68,31 +68,43 @@ namespace std {
 
         public t get(int index){
             if(index < 0 || index >= self.count){
-                t[0] empty = [...0];
+                t[0] empty = [...null];
                 return empty[index];
             }
             if(!self.needGC){
-                return self.data[index];
+                t? value = self.data[index];
+                if(value == null){
+                    t[0] empty = [...null];
+                    return empty[index];
+                }
+                return value;
             }
 
             int seen = 0;
             for(int i = 0; i < self.length; i++){
                 if(!self.occupied[i])continue;
                 if(seen == index){
-                    return self.data[i];
+                    t? value = self.data[i];
+                    if(value == null){
+                        t[0] empty = [...null];
+                        return empty[index];
+                    }
+                    return value;
                 }
                 seen++;
             }
 
-            t[0] empty = [...0];
+            t[0] empty = [...null];
             return empty[index];
         }
 
         public t[] toArray(){
-            t[self.count] result = [...0];
+            t[self.count] result = [...null];
             if(!self.needGC){
                 for(int i = 0; i < self.count; i++){
-                    result[i] = self.data[i];
+                    t? value = self.data[i];
+                    if(value == null)continue;
+                    result[i] = value;
                 }
                 return result;
             }
@@ -100,7 +112,9 @@ namespace std {
             int write = 0;
             for(int i = 0; i < self.length; i++){
                 if(!self.occupied[i])continue;
-                result[write] = self.data[i];
+                t? value = self.data[i];
+                if(value == null)continue;
+                result[write] = value;
                 write++;
             }
             return result;
@@ -109,7 +123,6 @@ namespace std {
         internal __cleanup(){
             if(!self.needGC)return;
 
-            t[1] zero = [...0];
             int write = 0;
             for(int read = 0; read < self.length; read++){
                 if(!self.occupied[read])continue;
@@ -120,7 +133,7 @@ namespace std {
                 write++;
             }
             for(int i = write; i < self.length; i++){
-                self.data[i] = zero[0];
+                self.data[i] = null;
                 self.occupied[i] = false;
             }
             self.length = write;

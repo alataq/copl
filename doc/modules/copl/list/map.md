@@ -49,7 +49,8 @@ clear stale references. Removal does not shift entries.
 
 ## Runtime notes
 
-- keys and values are stored in parallel backing arrays
+- keys and values are stored in parallel nullable backing arrays
+- cleared slots are reset to `null`
 - backing storage starts at 64 slots and doubles on growth
 - all lookups are O(n); there is no hashing
 - equality uses `==` for `k`

@@ -52,16 +52,21 @@ out-of-range index aborts the program with a runtime error.
 ```copl
 [1, 2, 3]
 [...0]
+[...null]
 [xs, ...0]
+[xs, ...null]
 [head, ...tail]
 ```
 
-### Zero fill
+### Zero and null fill
 
-`...0` fills the remaining slots of a sized array with zero bytes.
+`...0` fills the remaining slots of a sized array with zero bytes. `...null`
+fills the remaining slots with null. For reference-typed elements these are the
+same representation; `...null` makes the intent explicit for nullable storage.
 
 ```copl
 t[64] data = [...0];
+t?[64] nullableData = [...null];
 ```
 
 ### Spread
@@ -79,10 +84,11 @@ target element type is appended:
 
 ```copl
 t[self.capacity * 2] data = [self.data, ...0];
+t?[self.capacity * 2] data = [self.data, ...null];
 ```
 
-This is equivalent to appending `self.data` and then zero-filling the remaining
-capacity.
+This is equivalent to appending `self.data` and then filling the remaining
+capacity with zero or null.
 
 ## Copy
 
@@ -97,7 +103,7 @@ arrays are deep-copied by generated copy helpers.
 
 ## Current limits
 
-- Zero fill currently recognizes the literal `...0`.
+- Fill markers currently recognize the literals `...0` and `...null`.
 - Bounds checks happen at runtime; there is no compile-time range analysis.
 - Arrays do not resize. `Vector` replaces its backing array when it grows.
 - Exact sized-array length is enforced by runtime filling, not a distinct

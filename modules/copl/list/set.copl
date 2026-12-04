@@ -1,6 +1,6 @@
 namespace list {
     public class Set<t> {
-        private t[] data;
+        private t?[] data;
         private bool[] occupied;
         private int length;
         private int count;
@@ -8,7 +8,7 @@ namespace list {
         private bool needGC;
 
         public Set() {
-            t[64] data = [...0];
+            t?[64] data = [...null];
             self.data = data;
             bool[64] occupied = [...0];
             self.occupied = occupied;
@@ -44,7 +44,7 @@ namespace list {
             }
 
             if(self.length == self.capacity) {
-                t[self.capacity * 2] data = [self.data, ...0];
+                t?[self.capacity * 2] data = [self.data, ...null];
                 self.data = data;
                 bool[self.capacity * 2] occupied = [self.occupied, ...0];
                 self.occupied = occupied;
@@ -72,20 +72,21 @@ namespace list {
         }
 
         public t[] toArray() {
-            t[self.count] result = [...0];
+            t[self.count] result = [...null];
             int write = 0;
             for(int i = 0; i < self.length; i++) {
                 if(!self.occupied[i])continue;
-                result[write] = self.data[i];
+                t? value = self.data[i];
+                if(value == null)continue;
+                result[write] = value;
                 write++;
             }
             return result;
         }
 
         public void clear() {
-            t[1] zero = [...0];
             for(int i = 0; i < self.length; i++) {
-                self.data[i] = zero[0];
+                self.data[i] = null;
                 self.occupied[i] = false;
             }
             self.length = 0;
@@ -96,7 +97,6 @@ namespace list {
         internal __cleanup() {
             if(!self.needGC)return;
 
-            t[1] zero = [...0];
             int write = 0;
             for(int read = 0; read < self.length; read++) {
                 if(!self.occupied[read])continue;
@@ -107,7 +107,7 @@ namespace list {
                 write++;
             }
             for(int i = write; i < self.length; i++) {
-                self.data[i] = zero[0];
+                self.data[i] = null;
                 self.occupied[i] = false;
             }
             self.length = write;

@@ -1,7 +1,7 @@
 namespace list {
     public class Map<k, v> {
-        private k[] keys;
-        private v[] values;
+        private k?[] keys;
+        private v?[] values;
         private bool[] occupied;
         private int length;
         private int count;
@@ -9,9 +9,9 @@ namespace list {
         private bool needGC;
 
         public Map() {
-            k[64] keys = [...0];
+            k?[64] keys = [...null];
             self.keys = keys;
-            v[64] values = [...0];
+            v?[64] values = [...null];
             self.values = values;
             bool[64] occupied = [...0];
             self.occupied = occupied;
@@ -50,9 +50,9 @@ namespace list {
             }
 
             if(self.length == self.capacity) {
-                k[self.capacity * 2] keys = [self.keys, ...0];
+                k?[self.capacity * 2] keys = [self.keys, ...null];
                 self.keys = keys;
-                v[self.capacity * 2] values = [self.values, ...0];
+                v?[self.capacity * 2] values = [self.values, ...null];
                 self.values = values;
                 bool[self.capacity * 2] occupied = [self.occupied, ...0];
                 self.occupied = occupied;
@@ -70,7 +70,11 @@ namespace list {
         public v get(k key, v fallback) {
             for(int i = 0; i < self.length; i++) {
                 if(!self.occupied[i])continue;
-                if(self.keys[i] == key)return self.values[i];
+                if(self.keys[i] == key) {
+                    v? value = self.values[i];
+                    if(value == null)continue;
+                    return value;
+                }
             }
             return fallback;
         }
@@ -89,33 +93,35 @@ namespace list {
         }
 
         public k[] toKeys() {
-            k[self.count] result = [...0];
+            k[self.count] result = [...null];
             int write = 0;
             for(int i = 0; i < self.length; i++) {
                 if(!self.occupied[i])continue;
-                result[write] = self.keys[i];
+                k? value = self.keys[i];
+                if(value == null)continue;
+                result[write] = value;
                 write++;
             }
             return result;
         }
 
         public v[] toValues() {
-            v[self.count] result = [...0];
+            v[self.count] result = [...null];
             int write = 0;
             for(int i = 0; i < self.length; i++) {
                 if(!self.occupied[i])continue;
-                result[write] = self.values[i];
+                v? value = self.values[i];
+                if(value == null)continue;
+                result[write] = value;
                 write++;
             }
             return result;
         }
 
         public void clear() {
-            k[1] zeroKey = [...0];
-            v[1] zeroValue = [...0];
             for(int i = 0; i < self.length; i++) {
-                self.keys[i] = zeroKey[0];
-                self.values[i] = zeroValue[0];
+                self.keys[i] = null;
+                self.values[i] = null;
                 self.occupied[i] = false;
             }
             self.length = 0;
@@ -126,8 +132,6 @@ namespace list {
         internal __cleanup() {
             if(!self.needGC)return;
 
-            k[1] zeroKey = [...0];
-            v[1] zeroValue = [...0];
             int write = 0;
             for(int read = 0; read < self.length; read++) {
                 if(!self.occupied[read])continue;
@@ -139,8 +143,8 @@ namespace list {
                 write++;
             }
             for(int i = write; i < self.length; i++) {
-                self.keys[i] = zeroKey[0];
-                self.values[i] = zeroValue[0];
+                self.keys[i] = null;
+                self.values[i] = null;
                 self.occupied[i] = false;
             }
             self.length = write;

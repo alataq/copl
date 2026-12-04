@@ -46,6 +46,7 @@ clear stale references. Removal does not shift entries.
 ## Runtime notes
 
 - backing storage starts at 64 slots and doubles on growth
+- backing slots are nullable and cleared with `null`
 - all lookups are O(n); there is no hashing
 - equality uses `==` for `t`
 - the class is not thread-safe

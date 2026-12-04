@@ -170,6 +170,75 @@ describe("list modules", () => {
     expect(run.status).toBe(0);
   });
 
+  buildTest("runs reference-typed collections", () => {
+    const run = runSource(
+      [
+        "import copl.vector;",
+        "import copl.list.linked;",
+        "import copl.list.map;",
+        "import copl.list.set;",
+        "",
+        "namespace app {",
+        "  public class Box {",
+        "    public int value;",
+        "    public Box(int value) { self.value = value; }",
+        "  }",
+        "  public class Main {",
+        "    public Main() { }",
+        "    public int main(int[] args) {",
+        "      Box a = new Box(1);",
+        "      Box b = new Box(2);",
+        "",
+        "      std::Vector<Box> vector = new std::Vector<Box>();",
+        "      vector.add(a);",
+        "      vector.add(b);",
+        "      if(!vector.remove(a)) { return 1; }",
+        "      if(vector.getLength() != 1) { return 2; }",
+        "      if(vector.get(0).value != 2) { return 3; }",
+        "      vector.__cleanup();",
+        "      if(vector.get(0).value != 2) { return 4; }",
+        "      Box[] vectorValues = vector.toArray();",
+        "      if(vectorValues.len != 1 || vectorValues[0].value != 2) { return 5; }",
+        "",
+        "      LinkedList<Box> linked = new LinkedList<Box>();",
+        "      linked.add(a);",
+        "      linked.add(b);",
+        "      if(!linked.remove(a)) { return 6; }",
+        "      if(linked.get(0).value != 2) { return 7; }",
+        "      Box[] linkedValues = linked.toArray();",
+        "      if(linkedValues.len != 1 || linkedValues[0].value != 2) { return 8; }",
+        "",
+        "      Map<int, Box> map = new Map<int, Box>();",
+        "      map.put(1, a);",
+        "      map.put(2, b);",
+        "      if(map.get(1, b).value != 1) { return 9; }",
+        "      if(!map.remove(1)) { return 10; }",
+        "      map.__cleanup();",
+        "      if(map.get(2, a).value != 2) { return 11; }",
+        "      if(map.get(1, b).value != 2) { return 12; }",
+        "      Box[] mapValues = map.toValues();",
+        "      if(mapValues.len != 1 || mapValues[0].value != 2) { return 13; }",
+        "",
+        "      Set<Box> set = new Set<Box>();",
+        "      set.add(a);",
+        "      set.add(b);",
+        "      if(!set.remove(a)) { return 14; }",
+        "      set.__cleanup();",
+        "      if(!set.contains(b)) { return 15; }",
+        "      Box[] setValues = set.toArray();",
+        "      if(setValues.len != 1 || setValues[0].value != 2) { return 16; }",
+        "",
+        "      return 0;",
+        "    }",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+  });
+
   buildTest("keeps Vector queries correct before cleanup", () => {
     const run = runSource(
       [

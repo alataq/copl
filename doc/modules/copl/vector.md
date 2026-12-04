@@ -57,6 +57,7 @@ normal add/remove workloads avoid per-removal shifting.
 ## Runtime notes
 
 - backing storage starts at 64 slots and doubles on growth
+- backing slots are nullable and are initialized and cleared with `null`
 - removed values remain reachable until `__cleanup` runs
 - `get` uses the fast O(1) path while no holes are pending
 - `get` is O(n) while holes are pending, until `__cleanup` compacts them
