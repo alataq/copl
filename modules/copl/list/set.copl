@@ -1,0 +1,118 @@
+namespace list {
+    public class Set<t> {
+        private t[] data;
+        private bool[] occupied;
+        private int length;
+        private int count;
+        private int capacity;
+        private bool needGC;
+
+        public Set() {
+            t[64] data = [...0];
+            self.data = data;
+            bool[64] occupied = [...0];
+            self.occupied = occupied;
+            self.length = 0;
+            self.count = 0;
+            self.capacity = 64;
+            self.needGC = false;
+        }
+
+        public Set(Set<t> other) {
+            self = copy(other);
+        }
+
+        public int getLength() {
+            return self.count;
+        }
+
+        public bool isEmpty() {
+            return self.count == 0;
+        }
+
+        public bool contains(t value) {
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                if(self.data[i] == value)return true;
+            }
+            return false;
+        }
+
+        public bool add(t value) {
+            if(self.contains(value)) {
+                return false;
+            }
+
+            if(self.length == self.capacity) {
+                t[self.capacity * 2] data = [self.data, ...0];
+                self.data = data;
+                bool[self.capacity * 2] occupied = [self.occupied, ...0];
+                self.occupied = occupied;
+                self.capacity*=2;
+            }
+
+            self.data[self.length] = value;
+            self.occupied[self.length] = true;
+            self.length++;
+            self.count++;
+            return true;
+        }
+
+        public bool remove(t value) {
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                if(self.data[i] != value)continue;
+
+                self.occupied[i] = false;
+                self.count--;
+                self.needGC = true;
+                return true;
+            }
+            return false;
+        }
+
+        public t[] toArray() {
+            t[self.count] result = [...0];
+            int write = 0;
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                result[write] = self.data[i];
+                write++;
+            }
+            return result;
+        }
+
+        public void clear() {
+            t[1] zero = [...0];
+            for(int i = 0; i < self.length; i++) {
+                self.data[i] = zero[0];
+                self.occupied[i] = false;
+            }
+            self.length = 0;
+            self.count = 0;
+            self.needGC = false;
+        }
+
+        internal __cleanup() {
+            if(!self.needGC)return;
+
+            t[1] zero = [...0];
+            int write = 0;
+            for(int read = 0; read < self.length; read++) {
+                if(!self.occupied[read])continue;
+                if(write != read) {
+                    self.data[write] = self.data[read];
+                    self.occupied[write] = true;
+                }
+                write++;
+            }
+            for(int i = write; i < self.length; i++) {
+                self.data[i] = zero[0];
+                self.occupied[i] = false;
+            }
+            self.length = write;
+            self.count = write;
+            self.needGC = false;
+        }
+    }
+}

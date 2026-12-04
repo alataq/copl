@@ -14,8 +14,13 @@ modules/copl/io/console.copl    -> doc/modules/copl/io/console.md
 
 ## Current module docs
 
+- `copl/vector` — `copl/vector.md`
 - `copl/string` — `copl/string.md`
 - `copl/assets` — `copl/assets.md`
+- `copl/list` — `copl/list.md`
+- `copl/list/linked` — `copl/list/linked.md`
+- `copl/list/map` — `copl/list/map.md`
+- `copl/list/set` — `copl/list/set.md`
 - `copl/io/console` — `copl/io/console.md`
 - `copl/io/path` — `copl/io/path.md`
 - `copl/io/file` — `copl/io/file.md`

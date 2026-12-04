@@ -9,7 +9,7 @@ editors/vscodium/
 Installed extension ID:
 
 ```text
-local.copl-vscode@0.2.0
+local.copl-vscode@0.3.0
 ```
 
 It launches:
@@ -24,7 +24,7 @@ It launches:
 cd editors/vscodium
 npm install --omit=dev --no-audit --no-fund
 npx --yes @vscode/vsce package --allow-missing-repository
-codium --install-extension copl-vscode-0.2.0.vsix --force
+codium --install-extension copl-vscode-0.3.0.vsix --force
 ```
 
 ## Use

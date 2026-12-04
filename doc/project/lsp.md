@@ -46,6 +46,8 @@ Unsaved open documents are supplied to the resolver as overlays.
 - project root is discovered from the open file's nearest `manifest.json`
 - if no project is found, the document is analyzed standalone
 - diagnostics come from parse/semantic/C-type failures
+- semantic checking collects multiple errors across declarations, methods, and
+  constructors; the language server publishes all of them
 - hover and definition search the semantic model for types, methods, and fields
 - references and rename use identifier occurrences across project files and open
   overlays
@@ -54,8 +56,7 @@ Unsaved open documents are supplied to the resolver as overlays.
 
 ## Current limitations
 
-- semantic diagnostics are fail-fast in the compiler, so one semantic error is
-  reported at a time
+- parser and import resolution still stop at the first error
 - formatting is intentionally minimal
 - completion currently offers keywords, type names, methods, and fields without
   context filtering

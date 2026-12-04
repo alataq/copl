@@ -1,6 +1,6 @@
 {
   "name": "webserver",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "defaultEntry": "app",
   "entries": {
     "app": "src/main.copl"

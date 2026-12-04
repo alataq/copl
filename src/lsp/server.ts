@@ -356,7 +356,7 @@ export class LanguageServer {
             documentFormattingProvider: true,
             codeActionProvider: true,
           },
-          serverInfo: { name: "coplc", version: "0.2.0" },
+          serverInfo: { name: "coplc", version: "0.3.0" },
         };
       }
       case "initialized":

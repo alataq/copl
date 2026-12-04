@@ -11,7 +11,7 @@ import { resolveProject, type ResolvedProject } from "./resolver";
 import { analyzeProject } from "./sema/checker";
 import type { SemanticModel } from "./sema/symbols";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 const USAGE = `coplc - COPL bootstrap compiler (v0)
 
@@ -354,7 +354,7 @@ function runInit(options: CliOptions): number {
     JSON.stringify(
       {
         name,
-        version: "0.2.0",
+        version: "0.3.0",
         defaultEntry: "app",
         entries: { app: "src/main.copl" },
         defaultWorkers: 1,

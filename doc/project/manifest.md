@@ -7,7 +7,7 @@ A project root contains `manifest.json`.
 ```json
 {
   "name": "fixture",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "defaultEntry": "app",
   "entryEnvVar": "FIXTURE_ENTRY",
   "entries": {

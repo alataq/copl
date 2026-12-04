@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { CoplError } from "../src/diagnostics";
 import { parseSourceUnit } from "../src/parser/parser";
 import { resolveProjectFromRoot } from "../src/resolver";
 import { analyzeProject, analyzeUnits } from "../src/sema/checker";
@@ -148,6 +149,65 @@ describe("semantic checker", () => {
       "}",
     ].join("\n");
     expect(() => checkSource(text)).not.toThrow();
+  });
+
+  test("narrows nullable values after early exit", () => {
+    const text = [
+      "namespace n {",
+      "  public class Box {",
+      "    public int value;",
+      "    public Box() { self.value = 1; }",
+      "  }",
+      "  public class C {",
+      "    public int read(Box? box) {",
+      "      if(box == null) { return 0; }",
+      "      return box.value;",
+      "    }",
+      "    public int readLoop(Box? box) {",
+      "      for(int i = 0; i < 1; i++) {",
+      "        if(box == null) { return 0; }",
+      "        box.value = box.value + i;",
+      "      }",
+      "      return 0;",
+      "    }",
+      "    public int readWhile(Box? box) {",
+      "      while(box != null) {",
+      "        if(box.value > 0) { return box.value; }",
+      "        box.value = 0;",
+      "      }",
+      "      return 0;",
+      "    }",
+      "  }",
+      "}",
+    ].join("\n");
+    expect(() => checkSource(text)).not.toThrow();
+  });
+
+  test("reports multiple semantic errors in one analysis", () => {
+    const text = [
+      "namespace n {",
+      "  public class A {",
+      "    public A() { }",
+      "    public int read() { return missingA; }",
+      "  }",
+      "  public class B {",
+      "    public B() { }",
+      "    public int read() { return missingB; }",
+      "  }",
+      "}",
+    ].join("\n");
+    let caught: unknown;
+    try {
+      checkSource(text);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CoplError);
+    const diagnostics = (caught as CoplError).diagnostics;
+    expect(diagnostics.length).toBeGreaterThanOrEqual(2);
+    const messages = diagnostics.map((diagnostic) => diagnostic.message).join("\n");
+    expect(messages).toContain("missingA");
+    expect(messages).toContain("missingB");
   });
 
   test("checks implicit constructors for definite initialization", () => {

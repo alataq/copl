@@ -24,6 +24,7 @@ function activate(context) {
   };
   const clientOptions = {
     documentSelector: [{ scheme: "file", language: "copl" }],
+    diagnosticCollectionName: "copl",
     synchronize: {
       fileEvents: workspace.createFileSystemWatcher("**/*.copl"),
     },

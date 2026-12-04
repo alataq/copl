@@ -1,5 +1,5 @@
 import type * as ast from "../ast";
-import { CoplError } from "../diagnostics";
+import { CoplError, type Diagnostic } from "../diagnostics";
 import type { ResolvedProject } from "../resolver";
 import type { Span } from "../source";
 import type {
@@ -203,6 +203,8 @@ export class SemanticChecker {
   private readonly constructorCalls = new Map<ast.NewObjectExpr, ConstructorResolution>();
   private readonly superConstructorCalls = new Map<ast.CallExpr, ConstructorSymbol>();
   private readonly workerCalls = new Map<ast.WorkerCallExpr, MethodResolution>();
+  private readonly diagnostics: Diagnostic[] = [];
+  private readonly failedSymbols = new Set<TypeSymbol>();
 
   constructor(files: readonly SourceUnitFile[]) {
     this.files = files;
@@ -211,11 +213,22 @@ export class SemanticChecker {
   analyze(): SemanticModel {
     this.collectSymbols();
     for (const symbol of this.orderedSymbols) {
-      this.resolveHeader(symbol);
+      try {
+        this.resolveHeader(symbol);
+      } catch (error) {
+        this.recordError(error);
+        this.failedSymbols.add(symbol);
+      }
     }
-    this.validateHierarchy();
+    this.runCheck(() => this.validateHierarchy());
     for (const symbol of this.orderedSymbols) {
+      if (this.failedSymbols.has(symbol)) {
+        continue;
+      }
       this.checkTypeBody(symbol);
+    }
+    if (this.diagnostics.length > 0) {
+      throw CoplError.fromDiagnostics(this.diagnostics);
     }
     return {
       symbols: this.symbols,
@@ -233,6 +246,26 @@ export class SemanticChecker {
     throw new CoplError(message, span, code);
   }
 
+  private report(message: string, span?: Span, code = "sema"): void {
+    this.diagnostics.push({ severity: "error", message, span, code });
+  }
+
+  private recordError(error: unknown): void {
+    if (error instanceof CoplError) {
+      this.diagnostics.push(...error.diagnostics);
+      return;
+    }
+    throw error;
+  }
+
+  private runCheck(check: () => void): void {
+    try {
+      check();
+    } catch (error) {
+      this.recordError(error);
+    }
+  }
+
   private collectSymbols(): void {
     for (const file of this.files) {
       for (const namespace of file.unit.namespaces) {
@@ -242,11 +275,12 @@ export class SemanticChecker {
             ? `${namespaceName}::${declaration.name}`
             : declaration.name;
           if (this.symbols.has(key)) {
-            this.fail(
+            this.report(
               `duplicate type '${key}'`,
               declaration.span,
               "duplicate-type",
             );
+            continue;
           }
           const typeParams: TypeParamSymbol[] = [];
           const seenParams = new Set<string>();
@@ -255,11 +289,12 @@ export class SemanticChecker {
             : declaration.typeParams;
           for (const param of declaredParams) {
             if (seenParams.has(param.name)) {
-              this.fail(
+              this.report(
                 `duplicate type parameter '${param.name}'`,
                 param.span,
                 "type-param",
               );
+              continue;
             }
             seenParams.add(param.name);
             typeParams.push({ name: param.name, span: param.span });
@@ -1253,15 +1288,18 @@ export class SemanticChecker {
       return;
     }
     for (const field of symbol.fields.values()) {
-      if (field.decl.initializer) {
-        const context = this.initializerContext(symbol);
-        const valueType = this.checkExpr(field.decl.initializer, field.type, context);
-        this.requireAssignable(
-          valueType,
-          field.type,
-          field.decl.initializer.span,
-          `initializer for '${field.name}'`,
-        );
+      const initializer = field.decl.initializer;
+      if (initializer) {
+        this.runCheck(() => {
+          const context = this.initializerContext(symbol);
+          const valueType = this.checkExpr(initializer, field.type, context);
+          this.requireAssignable(
+            valueType,
+            field.type,
+            initializer.span,
+            `initializer for '${field.name}'`,
+          );
+        });
       }
     }
 
@@ -1270,17 +1308,17 @@ export class SemanticChecker {
         if (method.isExtern || !method.decl.body) {
           continue;
         }
-        this.checkMethodBody(method);
+        this.runCheck(() => this.checkMethodBody(method));
       }
     }
 
     if (symbol.kind === "class") {
       for (const constructor of symbol.constructors) {
         if (constructor.isImplicit || !constructor.decl) {
-          this.checkImplicitConstructor(symbol, constructor);
+          this.runCheck(() => this.checkImplicitConstructor(symbol, constructor));
           continue;
         }
-        this.checkConstructorBody(symbol, constructor);
+        this.runCheck(() => this.checkConstructorBody(symbol, constructor));
       }
     }
   }
@@ -1931,26 +1969,53 @@ export class SemanticChecker {
       this.fail("if condition must be 'bool'", stmt.condition.span, "condition");
     }
 
-    const before = new Set(context.initializedFields);
+    const outerNarrowed = new Map(context.narrowed);
     const thenContext = cloneContext(context);
     this.applyNarrowing(stmt.condition, thenContext, true);
     this.checkScopedStatement(stmt.thenBranch, thenContext);
 
-    let elseInitialized = before;
+    const elseContext = cloneContext(context);
+    this.applyNarrowing(stmt.condition, elseContext, false);
     if (stmt.elseBranch) {
-      const elseContext = cloneContext(context);
-      this.applyNarrowing(stmt.condition, elseContext, false);
       this.checkScopedStatement(stmt.elseBranch, elseContext);
-      elseInitialized = elseContext.initializedFields;
     }
 
+    const thenExits = this.statementAlwaysExits(stmt.thenBranch);
+    const elseExits = stmt.elseBranch
+      ? this.statementAlwaysExits(stmt.elseBranch)
+      : false;
+
     context.initializedFields.clear();
-    for (const field of thenContext.initializedFields) {
-      if (elseInitialized.has(field)) {
+    if (thenExits && !elseExits) {
+      for (const field of elseContext.initializedFields) {
         context.initializedFields.add(field);
       }
+    } else if (elseExits && !thenExits) {
+      for (const field of thenContext.initializedFields) {
+        context.initializedFields.add(field);
+      }
+    } else if (!thenExits && !elseExits) {
+      for (const field of thenContext.initializedFields) {
+        if (elseContext.initializedFields.has(field)) {
+          context.initializedFields.add(field);
+        }
+      }
     }
+
     context.narrowed.clear();
+    if (thenExits && !elseExits) {
+      for (const [key, type] of elseContext.narrowed) {
+        context.narrowed.set(key, type);
+      }
+    } else if (elseExits && !thenExits) {
+      for (const [key, type] of thenContext.narrowed) {
+        context.narrowed.set(key, type);
+      }
+    } else if (!thenExits && !elseExits) {
+      for (const [key, type] of outerNarrowed) {
+        context.narrowed.set(key, type);
+      }
+    }
   }
 
   private checkWhile(stmt: ast.WhileStmt, context: FunctionContext): void {
@@ -2092,6 +2157,41 @@ export class SemanticChecker {
       stmt.value.span,
       "return value",
     );
+  }
+
+  private statementAlwaysExits(stmt: ast.Stmt): boolean {
+    switch (stmt.kind) {
+      case "ReturnStmt":
+      case "BreakStmt":
+      case "ContinueStmt":
+        return true;
+      case "BlockStmt": {
+        for (const child of stmt.statements) {
+          if (this.statementAlwaysExits(child)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      case "IfStmt":
+        return Boolean(
+          stmt.elseBranch &&
+          this.statementAlwaysExits(stmt.thenBranch) &&
+          this.statementAlwaysExits(stmt.elseBranch),
+        );
+      case "SwitchStmt":
+        return (
+          stmt.cases.some((switchCase) => !switchCase.value) &&
+          stmt.cases.length > 0 &&
+          stmt.cases.every((switchCase) =>
+            switchCase.statements.some((child) =>
+              this.statementAlwaysExits(child),
+            ),
+          )
+        );
+      default:
+        return false;
+    }
   }
 
   private statementAlwaysReturns(stmt: ast.Stmt): boolean {

@@ -101,5 +101,6 @@ Worker/task calls currently require:
 
 ## Failure mode
 
-The current checker reports the first semantic error (`fail-fast`). Multiple
-diagnostics and error recovery are future work.
+The semantic checker collects errors across declarations, methods, and
+constructors. Parsing and import resolution still stop at the first error.
+Multiple parse diagnostics and deeper error recovery are future work.

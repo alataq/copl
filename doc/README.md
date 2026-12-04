@@ -19,6 +19,7 @@ This directory documents the language and toolchain as implemented.
 | C11 code generation | Initial backend implemented |
 | Tasks and worker runtime | General pool + spawn/probe/join; GC-aware task deferral |
 | Garbage collection | Precise mark-and-sweep with finalizers |
+| Collections | `Vector`, `LinkedList`, `Map`, `Set` |
 | LSP | stdio server with diagnostics and navigation |
 
 ## Language reference

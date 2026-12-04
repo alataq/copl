@@ -28,6 +28,7 @@ describe("LSP server", () => {
     });
     let buffer = Buffer.alloc(0);
     const waiters = new Map<number, (message: any) => void>();
+    const notifications: any[] = [];
     child.stdout.on("data", (chunk) => {
       buffer = Buffer.concat([buffer, Buffer.from(chunk as Uint8Array)]);
       for (;;) {
@@ -52,6 +53,8 @@ describe("LSP server", () => {
         if (message.id !== undefined) {
           waiters.get(message.id)?.(message);
           waiters.delete(message.id);
+        } else {
+          notifications.push(message);
         }
       }
     });
@@ -108,6 +111,32 @@ describe("LSP server", () => {
           (item: any) => item.kind === 4 && String(item.label).startsWith("A"),
         ),
       ).toBe(true);
+
+      const errorText = [
+        "public class A {",
+        "    public A() { }",
+        "    public int read() { return missingOne; }",
+        "    public int write() { return missingTwo; }",
+        "}",
+        "",
+      ].join("\n");
+      send({
+        jsonrpc: "2.0",
+        method: "textDocument/didChange",
+        params: {
+          textDocument: { uri, version: 2 },
+          contentChanges: [{ text: errorText }],
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const diagnosticNotifications = notifications.filter(
+        (message) =>
+          message.method === "textDocument/publishDiagnostics" &&
+          message.params.uri === uri,
+      );
+      const latest = diagnosticNotifications.at(-1);
+      expect(latest).toBeDefined();
+      expect(latest.params.diagnostics.length).toBeGreaterThanOrEqual(2);
 
       await request(5, "shutdown", null);
       send({ jsonrpc: "2.0", method: "exit", params: {} });

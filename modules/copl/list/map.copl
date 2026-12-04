@@ -1,0 +1,151 @@
+namespace list {
+    public class Map<k, v> {
+        private k[] keys;
+        private v[] values;
+        private bool[] occupied;
+        private int length;
+        private int count;
+        private int capacity;
+        private bool needGC;
+
+        public Map() {
+            k[64] keys = [...0];
+            self.keys = keys;
+            v[64] values = [...0];
+            self.values = values;
+            bool[64] occupied = [...0];
+            self.occupied = occupied;
+            self.length = 0;
+            self.count = 0;
+            self.capacity = 64;
+            self.needGC = false;
+        }
+
+        public Map(Map<k, v> other) {
+            self = copy(other);
+        }
+
+        public int getLength() {
+            return self.count;
+        }
+
+        public bool isEmpty() {
+            return self.count == 0;
+        }
+
+        public bool contains(k key) {
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                if(self.keys[i] == key)return true;
+            }
+            return false;
+        }
+
+        public bool put(k key, v value) {
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                if(self.keys[i] != key)continue;
+                self.values[i] = value;
+                return false;
+            }
+
+            if(self.length == self.capacity) {
+                k[self.capacity * 2] keys = [self.keys, ...0];
+                self.keys = keys;
+                v[self.capacity * 2] values = [self.values, ...0];
+                self.values = values;
+                bool[self.capacity * 2] occupied = [self.occupied, ...0];
+                self.occupied = occupied;
+                self.capacity*=2;
+            }
+
+            self.keys[self.length] = key;
+            self.values[self.length] = value;
+            self.occupied[self.length] = true;
+            self.length++;
+            self.count++;
+            return true;
+        }
+
+        public v get(k key, v fallback) {
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                if(self.keys[i] == key)return self.values[i];
+            }
+            return fallback;
+        }
+
+        public bool remove(k key) {
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                if(self.keys[i] != key)continue;
+
+                self.occupied[i] = false;
+                self.count--;
+                self.needGC = true;
+                return true;
+            }
+            return false;
+        }
+
+        public k[] toKeys() {
+            k[self.count] result = [...0];
+            int write = 0;
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                result[write] = self.keys[i];
+                write++;
+            }
+            return result;
+        }
+
+        public v[] toValues() {
+            v[self.count] result = [...0];
+            int write = 0;
+            for(int i = 0; i < self.length; i++) {
+                if(!self.occupied[i])continue;
+                result[write] = self.values[i];
+                write++;
+            }
+            return result;
+        }
+
+        public void clear() {
+            k[1] zeroKey = [...0];
+            v[1] zeroValue = [...0];
+            for(int i = 0; i < self.length; i++) {
+                self.keys[i] = zeroKey[0];
+                self.values[i] = zeroValue[0];
+                self.occupied[i] = false;
+            }
+            self.length = 0;
+            self.count = 0;
+            self.needGC = false;
+        }
+
+        internal __cleanup() {
+            if(!self.needGC)return;
+
+            k[1] zeroKey = [...0];
+            v[1] zeroValue = [...0];
+            int write = 0;
+            for(int read = 0; read < self.length; read++) {
+                if(!self.occupied[read])continue;
+                if(write != read) {
+                    self.keys[write] = self.keys[read];
+                    self.values[write] = self.values[read];
+                    self.occupied[write] = true;
+                }
+                write++;
+            }
+            for(int i = write; i < self.length; i++) {
+                self.keys[i] = zeroKey[0];
+                self.values[i] = zeroValue[0];
+                self.occupied[i] = false;
+            }
+            self.length = write;
+            self.count = write;
+            self.needGC = false;
+        }
+    }
+}

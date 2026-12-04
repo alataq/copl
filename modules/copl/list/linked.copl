@@ -1,0 +1,167 @@
+namespace list {
+    private class ListNode<t> {
+        public t value;
+        public ListNode<t>? next;
+
+        public ListNode(t value) {
+            self.value = value;
+            self.next = null;
+        }
+    }
+
+    public class LinkedList<t> {
+        private ListNode<t>? head;
+        private ListNode<t>? tail;
+        private int length;
+
+        public LinkedList() {
+            self.head = null;
+            self.tail = null;
+            self.length = 0;
+        }
+
+        public LinkedList(LinkedList<t> other) {
+            self.head = null;
+            self.tail = null;
+            self.length = 0;
+            for(int i = 0; i < other.getLength(); i++) {
+                self.add(other.get(i));
+            }
+        }
+
+        public int getLength() {
+            return self.length;
+        }
+
+        public bool isEmpty() {
+            return self.length == 0;
+        }
+
+        public void add(t value) {
+            ListNode<t> node = new ListNode<t>(value);
+            ListNode<t>? tail = self.tail;
+            if(tail == null) {
+                self.head = node;
+                self.tail = node;
+            } else {
+                tail.next = node;
+                self.tail = node;
+            }
+            self.length++;
+        }
+
+        public void addFirst(t value) {
+            ListNode<t> node = new ListNode<t>(value);
+            node.next = self.head;
+            self.head = node;
+            if(self.tail == null) {
+                self.tail = node;
+            }
+            self.length++;
+        }
+
+        public t get(int index) {
+            if(index < 0 || index >= self.length) {
+                t[0] empty = [...0];
+                return empty[index];
+            }
+            ListNode<t>? current = self.head;
+            for(int i = 0; i < index; i++) {
+                if(current != null) {
+                    current = current.next;
+                } else {
+                    t[0] empty = [...0];
+                    return empty[index];
+                }
+            }
+            if(current != null) {
+                return current.value;
+            }
+            t[0] empty = [...0];
+            return empty[index];
+        }
+
+        public bool contains(t value) {
+            ListNode<t>? current = self.head;
+            while(current != null) {
+                ListNode<t>? next = current.next;
+                if(current.value == value) {
+                    return true;
+                }
+                current = next;
+            }
+            return false;
+        }
+
+        public bool remove(t value) {
+            ListNode<t>? previous = null;
+            ListNode<t>? current = self.head;
+            while(current != null) {
+                ListNode<t>? next = current.next;
+                if(current.value == value) {
+                    if(previous == null) {
+                        self.head = next;
+                    } else {
+                        previous.next = next;
+                    }
+                    if(current == self.tail) {
+                        self.tail = previous;
+                    }
+                    self.length--;
+                    return true;
+                }
+                previous = current;
+                current = next;
+            }
+            return false;
+        }
+
+        public bool removeAt(int index) {
+            if(index < 0 || index >= self.length) {
+                return false;
+            }
+            ListNode<t>? previous = null;
+            ListNode<t>? current = self.head;
+            for(int i = 0; i < index; i++) {
+                if(current != null) {
+                    previous = current;
+                    current = current.next;
+                } else {
+                    return false;
+                }
+            }
+            if(current != null) {
+                ListNode<t>? next = current.next;
+                if(previous == null) {
+                    self.head = next;
+                } else {
+                    previous.next = next;
+                }
+                if(current == self.tail) {
+                    self.tail = previous;
+                }
+                self.length--;
+                return true;
+            }
+            return false;
+        }
+
+        public t[] toArray() {
+            t[self.length] result = [...0];
+            ListNode<t>? current = self.head;
+            int index = 0;
+            while(current != null) {
+                result[index] = current.value;
+                current = current.next;
+                index++;
+            }
+            return result;
+        }
+
+        public void clear() {
+            self.head = null;
+            self.tail = null;
+            self.length = 0;
+        }
+    }
+}

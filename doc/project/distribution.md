@@ -23,17 +23,20 @@ make version        print VERSION
 Edit `VERSION` or override:
 
 ```bash
-make dist VERSION=0.2.0
+make dist VERSION=0.3.0
 ```
 
 ## Distribution layout
 
 ```text
-coplc-v0.2.0-linux-x64/
+coplc-v0.3.0-linux-x64/
   bin/coplc
   share/copl/modules/
     copl/vector.copl
     copl/string.copl
+    copl/list/linked.copl
+    copl/list/map.copl
+    copl/list/set.copl
     copl/io/console.copl
   VERSION
   README.md
@@ -44,8 +47,8 @@ coplc-v0.2.0-linux-x64/
 Archive:
 
 ```text
-dist/coplc-v0.2.0-linux-x64.tar.gz
-dist/coplc-v0.2.0-linux-x64.tar.gz.sha256
+dist/coplc-v0.3.0-linux-x64.tar.gz
+dist/coplc-v0.3.0-linux-x64.tar.gz.sha256
 ```
 
 ## Installed layout

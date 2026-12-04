@@ -5,7 +5,7 @@ COPL is a strict object-oriented language that compiles to C11 for Linux.
 This repository contains the bootstrap compiler, standard modules, tests,
 VSCodium integration, examples, and distribution tooling.
 
-Current version: `0.2.0`.
+Current version: `0.3.0`.
 
 > Warning: `v0.x.x` releases are expected to break often. Language rules,
 > generated C, runtime ABI, module APIs, CLI flags, and tooling integration may
@@ -73,8 +73,8 @@ make clean
 Outputs:
 
 ```text
-dist/coplc-v0.2.0-linux-x64.tar.gz
-dist/coplc-v0.2.0-linux-arm64.tar.gz
+dist/coplc-v0.3.0-linux-x64.tar.gz
+dist/coplc-v0.3.0-linux-arm64.tar.gz
 ```
 
 Installed layout:
@@ -106,7 +106,7 @@ make install-vscode
 Installed extension ID:
 
 ```text
-local.copl-vscode@0.2.0
+local.copl-vscode@0.3.0
 ```
 
 Open a COPL project folder and edit `.copl` files. The extension launches the
@@ -170,6 +170,9 @@ finalizers.
 modules/copl/vector.copl
 modules/copl/string.copl
 modules/copl/assets.copl
+modules/copl/list/linked.copl
+modules/copl/list/map.copl
+modules/copl/list/set.copl
 modules/copl/io/console.copl
 modules/copl/io/path.copl
 modules/copl/io/file.copl

@@ -1,6 +1,6 @@
 {
   "name": "coplc",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "COPL bootstrap compiler (v0)",
   "type": "module",
   "bin": {
